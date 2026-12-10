@@ -16,7 +16,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { PIMaster, GlassItem } from "@shared/api";
-import { formatBatchNumber, formatPlatformDate, getItemFinish } from "@/lib/utils";
+import { formatBatchNumber, formatPlatformDate, getItemFinish, matchesStickerSearch } from "@/lib/utils";
 import { TableHorizontalScrollWrapper } from "./TableHorizontalScrollWrapper";
 import { toast } from "sonner";
 
@@ -63,26 +63,16 @@ export const PIDocumentModal: React.FC<PIDocumentModalProps> = ({
       if (finishFilter === "Clear" && finish !== "Clear") return false;
 
       if (!searchTerm.trim()) return true;
-      const q = searchTerm.toLowerCase().trim();
-      const piVal = String(item.orderNo || item.piNumber || pi.proformaInvNo || pi.piNumber || "").toLowerCase();
-      const posVal = String(item.posNo || "").toLowerCase();
-      const codeVal = String(item.glassCode || item.itemCode || "").toLowerCase();
-      const specVal = String(item.glassType || item.category || "").toLowerCase();
-      const obVal = String(item.obNo || pi.obNo || "").toLowerCase();
-      const sfoVal = String(item.sfoNo || pi.sfoNo || pi.jobOrderNumber || item.orderNo || "").toLowerCase();
-      const batchVal = String(item.batchNo || pi.piNumber || "").toLowerCase();
-      const barcodeVal = String(item.barcode || item.serialNumber || "").toLowerCase();
-
-      return (
-        piVal.includes(q) ||
-        posVal.includes(q) ||
-        codeVal.includes(q) ||
-        specVal.includes(q) ||
-        obVal.includes(q) ||
-        sfoVal.includes(q) ||
-        batchVal.includes(q) ||
-        barcodeVal.includes(q)
-      );
+      return matchesStickerSearch(item, searchTerm, [
+        pi.proformaInvNo,
+        pi.piNumber,
+        pi.sfoNo,
+        pi.obNo,
+        pi.jobOrderNumber,
+        pi.customerName,
+        pi.projectName,
+        pi.fileName,
+      ]);
     }).sort((a, b) => {
       const posA = a.srNo != null ? a.srNo : parseInt(String(a.posNo || "").replace(/\D/g, ""), 10) || 0;
       const posB = b.srNo != null ? b.srNo : parseInt(String(b.posNo || "").replace(/\D/g, ""), 10) || 0;

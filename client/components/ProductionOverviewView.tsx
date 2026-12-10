@@ -35,6 +35,8 @@ import { GlassItem, PIMaster, DashboardStats, ProductionStage, countPairingBuffe
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
   formatBatchNumber,
+  getDistinctPiDisplay,
+  matchesStickerSearch,
   formatPlatformDate,
   formatPlatformTime,
   getItemFinish,
@@ -513,9 +515,23 @@ export const ProductionOverviewView: React.FC<ProductionOverviewViewProps> = ({
       const isDgu = !isDlgu && !isLam && (b.items.some(isDguGlass) || (parentPI as any)?.glassCategory === "DGU");
       const productCategory: "DLGU" | "DGU" | "Lamination" | "Monolithic" = isDlgu ? "DLGU" : isLam ? "Lamination" : isDgu ? "DGU" : "Monolithic";
       const mainGlassType = Array.from(b.glassTypes)[0] || b.items[0]?.glassType || (parentPI as any)?.glassType || "";
+      const orderList = Array.from(new Set(b.items.map((i) => String(i.orderNo || "").trim()).filter(Boolean)));
+      const resolvedBatchNo = (b as any).batchNo || parentPI?.batchNo || "";
+      const piDisplay = getDistinctPiDisplay(
+        {
+          proformaInvNo: parentPI?.proformaInvNo,
+          piNumber: b.piNumber,
+          batchNo: resolvedBatchNo,
+          orderList,
+          sfoNo: b.sfoNo,
+        },
+        resolvedBatchNo || b.piNumber
+      );
 
       return {
         ...b,
+        batchNo: resolvedBatchNo,
+        piDisplay,
         finish,
         primaryStage,
         progress,
@@ -544,11 +560,14 @@ export const ProductionOverviewView: React.FC<ProductionOverviewViewProps> = ({
       if (!q) return true;
       return (
         b.piNumber.toLowerCase().includes(q) ||
+        (b.piDisplay && b.piDisplay.toLowerCase().includes(q)) ||
+        (b.batchNo && b.batchNo.toLowerCase().includes(q)) ||
         b.customerName.toLowerCase().includes(q) ||
         b.projectName.toLowerCase().includes(q) ||
         Boolean(b.fileName && b.fileName.toLowerCase().includes(q)) ||
         b.jobOrderNumber.toLowerCase().includes(q) ||
-        b.sfoNo.toLowerCase().includes(q)
+        b.sfoNo.toLowerCase().includes(q) ||
+        b.items.some((i) => matchesStickerSearch(i, q, [b.fileName, b.piDisplay, b.jobOrderNumber]))
       );
     });
   }, [batchRows, stageFilter, searchTerm]);
@@ -1079,7 +1098,7 @@ export const ProductionOverviewView: React.FC<ProductionOverviewViewProps> = ({
           <div className="relative w-full sm:w-64">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <Input
-              placeholder="Search batch, customer, project..."
+              placeholder="Search PI, batch, customer, project..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="pl-8 h-8 text-xs bg-slate-50 border-slate-200 rounded-xl"
@@ -1094,6 +1113,7 @@ export const ProductionOverviewView: React.FC<ProductionOverviewViewProps> = ({
               <thead>
                 <tr className="border-b border-slate-200 text-[11px] font-extrabold text-slate-500 uppercase tracking-wider bg-slate-50/80">
                   <th className="py-3 px-3">BATCH NO</th>
+                  <th className="py-3 px-3">PI NO</th>
                   <th className="py-3 px-3">FINISH & TYPE</th>
                   <th className="py-3 px-3">CUSTOMER & PROJECT</th>
                   <th className="py-3 px-3 text-center">STAGE ALLOCATION</th>
@@ -1115,6 +1135,11 @@ export const ProductionOverviewView: React.FC<ProductionOverviewViewProps> = ({
                   >
                     <td className="py-3 px-3 font-mono font-black text-purple-700 whitespace-nowrap group-hover:underline">
                       {formatBatchNumber(b.batchNo || b.piNumber)}
+                    </td>
+                    <td className="py-3 px-3 font-mono font-bold text-slate-800 whitespace-nowrap">
+                      <span className="truncate max-w-[130px] inline-block align-middle" title={b.piDisplay || "—"}>
+                        {b.piDisplay || "—"}
+                      </span>
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap">
                       <div className="flex flex-col gap-1">

@@ -550,11 +550,32 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
       const dguPieces = b.items.filter((i) => (isDguGlass(i) || (i as any).glassCategory === "DGU") && !isDlguGlass(i) && (i as any).glassCategory !== "DLGU").reduce((acc, curr) => acc + (curr.qty || 1), 0);
       const lamPieces = b.items.filter((i) => (isLaminatedGlass(i) || (i as any).glassCategory === "Lamination") && !isDlguGlass(i) && (i as any).glassCategory !== "DLGU").reduce((acc, curr) => acc + (curr.qty || 1), 0);
 
+      const orderList = Array.from(
+        new Set(
+          b.items
+            .map((i) => String(i.orderNo || "").trim())
+            .filter(Boolean)
+        )
+      );
+      const resolvedBatchNo = (b as any).batchNo || parentPI?.batchNo || "";
+      const resolvedProforma = parentPI?.proformaInvNo || (b as any).proformaInvNo || "";
+      const piDisplay = getDistinctPiDisplay(
+        {
+          proformaInvNo: resolvedProforma,
+          piNumber: b.piNumber,
+          batchNo: resolvedBatchNo,
+          orderList,
+          sfoNo: b.sfoNo,
+        },
+        resolvedBatchNo || b.piNumber
+      );
+
       return {
         id: b.id,
         piNumber: b.piNumber,
-        batchNo: (b as any).batchNo || parentPI?.batchNo || "",
-        proformaInvNo: parentPI?.proformaInvNo || (b as any).proformaInvNo || "",
+        batchNo: resolvedBatchNo,
+        proformaInvNo: resolvedProforma,
+        piDisplay,
         customerName: b.customerName,
         projectName: b.projectName,
         jobOrderNumber: b.jobOrderNumber,
@@ -695,6 +716,8 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
 
         return (
           b.piNumber.toLowerCase().includes(q) ||
+          (b.piDisplay && b.piDisplay.toLowerCase().includes(q)) ||
+          (b.proformaInvNo && b.proformaInvNo.toLowerCase().includes(q)) ||
           (b.batchNo && b.batchNo.toLowerCase().includes(q)) ||
           b.customerName.toLowerCase().includes(q) ||
           b.projectName.toLowerCase().includes(q) ||
@@ -1987,6 +2010,7 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
         (item.obNo && item.obNo.toLowerCase().includes(query)) ||
         (item.sfoNo && item.sfoNo.toLowerCase().includes(query)) ||
         (item.batchNo && item.batchNo.toLowerCase().includes(query)) ||
+        formatBatchNumber(item.batchNo || item.piNumber).toLowerCase().includes(query) ||
         (item.rackNo && item.rackNo.toLowerCase().includes(query)) ||
         (item.remarks && item.remarks.toLowerCase().includes(query)) ||
         (item.stickerRoute && item.stickerRoute.toLowerCase().includes(query)) ||
@@ -1997,6 +2021,7 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
         String(item.width).includes(query) ||
         String(item.height).includes(query) ||
         Boolean(parentPI?.fileName && parentPI.fileName.toLowerCase().includes(query)) ||
+        Boolean(parentPI?.proformaInvNo && parentPI.proformaInvNo.toLowerCase().includes(query)) ||
         Boolean(parentPI?.customerName && parentPI.customerName.toLowerCase().includes(query)) ||
         Boolean(parentPI?.projectName && parentPI.projectName.toLowerCase().includes(query)) ||
         partnerMatch
@@ -2853,7 +2878,7 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
               <Input
                 value={batchSearchTerm}
                 onChange={(e) => setBatchSearchTerm(e.target.value)}
-                placeholder="Search batch by Customer, Job Order, Project..."
+                placeholder="Search batch by PI, Customer, Job Order, Project..."
                 className="pl-9 h-9 bg-slate-50 border-slate-200 text-slate-900 text-xs rounded-xl focus:bg-white"
               />
               {batchSearchTerm && (
@@ -3094,6 +3119,7 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                             <thead>
                               <tr className="border-b border-slate-100/80 text-[10px] font-extrabold text-[#1680f5] uppercase tracking-widest bg-gradient-to-r from-blue-50/80 to-transparent">
                                 <th className="py-2.5 px-3.5 whitespace-nowrap">BATCH NO</th>
+                                <th className="py-2.5 px-3.5 whitespace-nowrap">PI NO</th>
                                 <th className="py-2.5 px-3.5 whitespace-nowrap">SOURCE PDF</th>
                                 <th className="py-2.5 px-3.5 whitespace-nowrap">PROJECT</th>
                                 <th className="py-2.5 px-3 text-center whitespace-nowrap">FINISH</th>
@@ -3147,6 +3173,11 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                                           </span>
                                         )}
                                       </div>
+                                    </td>
+                                    <td className="py-2.5 px-3.5 font-mono font-bold text-purple-700 whitespace-nowrap">
+                                      <span className="truncate max-w-[140px] inline-block align-middle" title={b.piDisplay || "—"}>
+                                        {b.piDisplay || "—"}
+                                      </span>
                                     </td>
                                     <td className="py-2.5 px-3.5 whitespace-nowrap">
                                       <div className="flex items-center gap-1.5 text-slate-700 max-w-[200px] truncate" title={(b as any).fileName || "Sticker PDF"}>

@@ -35,6 +35,7 @@ import { GlassItem } from "@shared/api";
 import type { PackingUnitRow } from "@/components/PackingListView";
 import { formatRackBarcode, RackLetter, RACK_LETTERS } from "@shared/barcodeConfig";
 import { generateBarcodeSVG } from "@/lib/barcode";
+import { matchesStickerSearch } from "@/lib/utils";
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
 
@@ -236,24 +237,23 @@ export const PackingHistoryModule: React.FC<PackingHistoryModuleProps> = ({
 
       // 5. Search query filter
       if (query) {
-        const outerBarcode = row.primaryItem.barcode || row.primaryItem.serialNumber || "";
-        const innerBarcode = row.partnerItem?.barcode || row.partnerItem?.serialNumber || "";
-        const spec = (row.primaryItem as any)?.glassSpec || row.primaryItem?.glassType || "";
+        const extra = [
+          row.posNo,
+          row.piNumber,
+          row.batchNo,
+          row.obNo,
+          row.sfoNo,
+          row.customerName,
+          row.projectName,
+          row.rackNo,
+          row.rackSlot,
+          row.dispatchNoteNo,
+          row.makeup,
+          row.allSerials.join(" "),
+        ];
         const match =
-          String(row.posNo || "").toLowerCase().includes(query) ||
-          String(row.piNumber || "").toLowerCase().includes(query) ||
-          String(row.batchNo || "").toLowerCase().includes(query) ||
-          String(row.obNo || "").toLowerCase().includes(query) ||
-          String(row.sfoNo || "").toLowerCase().includes(query) ||
-          String(row.customerName || "").toLowerCase().includes(query) ||
-          String(row.projectName || "").toLowerCase().includes(query) ||
-          String(row.rackNo || "").toLowerCase().includes(query) ||
-          String(row.rackSlot || "").toLowerCase().includes(query) ||
-          String(row.dispatchNoteNo || "").toLowerCase().includes(query) ||
-          outerBarcode.toLowerCase().includes(query) ||
-          innerBarcode.toLowerCase().includes(query) ||
-          spec.toLowerCase().includes(query) ||
-          row.allSerials.some((s) => s.toLowerCase().includes(query));
+          matchesStickerSearch(row.primaryItem, query, extra) ||
+          Boolean(row.partnerItem && matchesStickerSearch(row.partnerItem, query, extra));
 
         if (!match) return false;
       }

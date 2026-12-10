@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { cn, formatBatchNumber, getDistinctPiDisplay, isLaminatedGlass, isDguGlass, isDguStickerPairMatch, isLaminationStickerPairMatch, getItemFinish, getGlassPaneRole, parseRackInfo, isItemInPackingStage, isItemInFinishedStage, isItemCompleted, extractStickerCustomerName } from "./utils";
+import { cn, formatBatchNumber, getDistinctPiDisplay, isLaminatedGlass, isDguGlass, isDguStickerPairMatch, isLaminationStickerPairMatch, getItemFinish, getGlassPaneRole, parseRackInfo, isItemInPackingStage, isItemInFinishedStage, isItemCompleted, extractStickerCustomerName, matchesStickerSearch } from "./utils";
 
 describe("cn function", () => {
   it("should merge classes correctly", () => {
@@ -503,6 +503,32 @@ describe("getItemFinish", () => {
   it("treats AGC IPLUS on clear as Colour and plain CLEAR as Clear", () => {
     expect(getItemFinish({ glassType: "8MM AGC IPLUS SOLID ON CLEAR", colorOrClear: "Clear" })).toBe("Colour");
     expect(getItemFinish({ glassType: "8MM CLEAR", colorOrClear: "Clear" })).toBe("Clear");
+  });
+});
+
+describe("matchesStickerSearch", () => {
+  it("matches barcode, PI, batch, pos, dimensions, and multi-token queries", () => {
+    const item = {
+      serialNumber: "S042",
+      barcode: "1012627029300061",
+      orderNo: "13895",
+      batchNo: "6552",
+      posNo: "14",
+      sfoNo: "27029",
+      obNo: "OB-99",
+      customerName: "DUSKAL ALUMINIUM WORKS",
+      projectName: "UDDS_HANGE",
+      glassCode: "6MM DS BLUE T",
+      glassType: "6MM DS BLUE TEMPERED",
+      width: 1200,
+      height: 850,
+    };
+    expect(matchesStickerSearch(item, "1012627029300061")).toBe(true);
+    expect(matchesStickerSearch(item, "13895")).toBe(true);
+    expect(matchesStickerSearch(item, "pos#14")).toBe(true);
+    expect(matchesStickerSearch(item, "1200x850")).toBe(true);
+    expect(matchesStickerSearch(item, "duskal 1200x850")).toBe(true);
+    expect(matchesStickerSearch(item, "nonexistent")).toBe(false);
   });
 });
 

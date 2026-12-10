@@ -571,9 +571,11 @@ export const PairingBufferView: React.FC<PairingBufferViewProps> = ({
           ((row as any).makeup && (row as any).makeup.toLowerCase().includes(q)) ||
           ((row as any).rackNo && (row as any).rackNo.toLowerCase().includes(q)) ||
           Boolean(parentPI?.fileName && parentPI.fileName.toLowerCase().includes(q)) ||
+          Boolean(parentPI?.proformaInvNo && parentPI.proformaInvNo.toLowerCase().includes(q)) ||
           row.obNo.toLowerCase().includes(q) ||
           row.sfoNo.toLowerCase().includes(q) ||
           row.batchNo.toLowerCase().includes(q) ||
+          formatBatchNumber(row.batchNo || row.piNumber).toLowerCase().includes(q) ||
           `${row.width}x${row.height}`.includes(q) ||
           `${row.width}*${row.height}`.includes(q) ||
           `${row.width} × ${row.height}`.includes(q) ||

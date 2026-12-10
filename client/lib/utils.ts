@@ -815,6 +815,77 @@ export function extractStickerCustomerName(
   return (priorityCust || custCandidates[0]).text.trim();
 }
 
+/**
+ * Universal sticker/glass search matcher across all sticker, order, dimension, and route fields.
+ */
+export function matchesStickerSearch(
+  item: Record<string, any> | null | undefined,
+  query: string,
+  extraFields: Array<string | number | null | undefined> = []
+): boolean {
+  const q = String(query || "").toLowerCase().trim();
+  if (!q) return true;
+  if (!item && extraFields.length === 0) return false;
+
+  const parts: string[] = [];
+  if (item) {
+    const pos = item.posNo != null ? String(item.posNo) : "";
+    const batch = item.batchNo || item.piNumber || "";
+    const w = item.width != null ? String(item.width) : "";
+    const h = item.height != null ? String(item.height) : "";
+    parts.push(
+      item.serialNumber,
+      item.barcode,
+      item.qrId,
+      item.piNumber,
+      item.orderNo,
+      item.proformaInvNo,
+      item.batchNo,
+      batch ? formatBatchNumber(batch) : "",
+      item.sfoNo,
+      item.obNo,
+      pos,
+      pos ? `pos ${pos}` : "",
+      pos ? `pos#${pos}` : "",
+      item.srNo != null ? String(item.srNo) : "",
+      item.customerName,
+      item.projectName,
+      item.delLocation,
+      item.glassCode,
+      item.itemCode,
+      item.glassType,
+      item.glassSpec,
+      item.glassColor,
+      item.colorOrClear,
+      item.category,
+      item.glassCategory,
+      item.makeup,
+      item.rackNo,
+      item.packingRackNo,
+      item.dispatchNoteNo,
+      item.remarks,
+      item.stickerRoute,
+      w && h ? `${w}x${h}` : "",
+      w && h ? `${w}*${h}` : "",
+      w && h ? `${w} × ${h}` : "",
+      w,
+      h
+    );
+  }
+  for (const f of extraFields) {
+    if (f !== null && f !== undefined && f !== "") parts.push(String(f));
+  }
+
+  const haystack = parts.filter(Boolean).join(" ").toLowerCase();
+  if (haystack.includes(q)) return true;
+
+  const tokens = q.split(/\s+/).filter(Boolean);
+  if (tokens.length > 1) {
+    return tokens.every((t) => haystack.includes(t));
+  }
+  return false;
+}
+
 
 
 

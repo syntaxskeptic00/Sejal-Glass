@@ -40,6 +40,7 @@ import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import {
   formatBatchNumber,
+  getDistinctPiDisplay,
   formatPlatformDate,
   formatPlatformTime,
   getItemFinish,
@@ -521,6 +522,7 @@ export const DispatchedHistoryView: React.FC<DispatchedHistoryViewProps> = ({
           it.sfoNo,
           it.obNo,
           it.batchNo,
+          formatBatchNumber(it.batchNo || it.piNumber),
           it.itemCode,
           it.glassCode,
           it.glassType,
@@ -528,6 +530,7 @@ export const DispatchedHistoryView: React.FC<DispatchedHistoryViewProps> = ({
           row.customerName,
           row.projectName,
           parentPI?.fileName,
+          parentPI?.proformaInvNo,
           it.dispatchNoteNo,
           it.vehicleNo,
           it.driverName,
@@ -814,6 +817,7 @@ export const DispatchedHistoryView: React.FC<DispatchedHistoryViewProps> = ({
               <th className="py-3 px-3">Dispatched Time</th>
               {showCustomerCol && <th className="py-3 px-3">Client & Project</th>}
               <th className="py-3 px-3">Batch & SFO</th>
+              <th className="py-3 px-3">PI NO</th>
               <th className="py-3 px-3">Barcode</th>
               <th className="py-3 px-3">Dimensions (W × H)</th>
               <th className="py-3 px-3 text-center">Category</th>
@@ -828,7 +832,7 @@ export const DispatchedHistoryView: React.FC<DispatchedHistoryViewProps> = ({
           <tbody className="divide-y divide-slate-100 text-slate-800">
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={showCustomerCol ? 13 : 12} className="py-12 text-center text-slate-400">
+                <td colSpan={showCustomerCol ? 14 : 13} className="py-12 text-center text-slate-400">
                   <PackageCheck className="w-10 h-10 mx-auto mb-2 opacity-30 text-emerald-600" />
                   <p className="text-sm font-bold text-slate-700">No dispatched items</p>
                 </td>
@@ -891,6 +895,11 @@ export const DispatchedHistoryView: React.FC<DispatchedHistoryViewProps> = ({
                         <div className="text-[10px] text-slate-500">
                           SFO: {it.sfoNo || it.orderNo || "—"} • Pos: {it.posNo || "1"}
                         </div>
+                      </td>
+
+                      {/* PI NO */}
+                      <td className="py-2.5 px-3 whitespace-nowrap font-mono font-bold text-purple-700">
+                        {getDistinctPiDisplay(it, it.batchNo || it.piNumber) || it.orderNo || "—"}
                       </td>
 
                       {/* Unit Barcode */}
