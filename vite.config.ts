@@ -9,6 +9,9 @@ export default defineConfig(({ mode }) => ({
     host: "::",
     port: 8080,
     allowedHosts: true, // Allow all ngrok and tunnel hosts automatically
+    watch: {
+      ignored: ["**/document/**", "**/*.pdf", "**/database_dump/**", "**/.agents/**"],
+    },
     hmr: {
       protocol: process.env.VITE_HMR_PROTOCOL || undefined,
       host: process.env.VITE_HMR_HOST || undefined,

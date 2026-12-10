@@ -34,7 +34,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { formatPlatformDateTime, formatBatchNumber } from "@/lib/utils";
+import { formatPlatformDateTime, formatBatchNumber, extractStickerCustomerName } from "@/lib/utils";
 import * as pdfjsLib from "pdfjs-dist";
 import { formatGenericBarcode, formatSejalBarcode, KNOWN_BARCODE_PREFIXES, BARCODE_PREFIX } from "@/lib/barcode";
 import { isGlassTypeColour } from "@shared/api";
@@ -283,11 +283,11 @@ export const StickerUploaderModal: React.FC<StickerUploaderModalProps> = ({ open
       let detectedBatch = "";
       let detectedDelDate = "";
       let detectedOptDate = "";
-      let fullCorpusText = "";
+      const corpusPages: string[] = [];
 
       for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
-        // Yield to event loop and throttle progress updates so the browser UI does not freeze
-        if (pageNum % 5 === 0 || pageNum === totalPages || pageNum === 1) {
+        // Yield to event loop frequently so the browser UI stays responsive on large PDFs
+        if (pageNum % 2 === 0 || pageNum === totalPages || pageNum === 1) {
           setParsingProgress(Math.round((pageNum / totalPages) * 100));
           await new Promise((resolve) => setTimeout(resolve, 0));
         }
@@ -304,7 +304,7 @@ export const StickerUploaderModal: React.FC<StickerUploaderModalProps> = ({ open
           .filter((b) => b.text.length > 0);
 
         const fullPageText = textBlocks.map((b) => b.text).join(" ");
-        fullCorpusText += " " + fullPageText;
+        corpusPages.push(fullPageText);
 
         // 1. Locate Header Row dynamically (looking for Order / OB / SFO / Batch / POS / Qty / Width / Height)
         const orderHeader = textBlocks.find((b) => /order\s*(#|no)?/i.test(b.text));
@@ -395,10 +395,10 @@ export const StickerUploaderModal: React.FC<StickerUploaderModalProps> = ({ open
           }
         }
 
-        // Extract value row blocks sitting directly below header
+        // 1. Extract value row blocks sitting directly below header
         const valBlocks = textBlocks.filter((b) => {
           const isBelow = b.y >= headerY - 26 && b.y <= headerY - 6;
-          const isExcluded = /del\.?\s*date|project|opt\.?\s*date|customer|glass/i.test(b.text);
+          const isExcluded = /del\.?\s*date|project|opt\.?\s*date|customer|glass|no\s*logo/i.test(b.text);
           return isBelow && !isExcluded && b.x < 280;
         });
 
@@ -419,8 +419,13 @@ export const StickerUploaderModal: React.FC<StickerUploaderModalProps> = ({ open
           else if (b.x < 144) batchNoVal = b.text;
           else if (b.x < 176) posNoVal = b.text;
           else if (b.x < 208) lineQtyVal = parseInt(b.text, 10) || 1;
-          else if (b.x < 238) widthVal = parseFloat(b.text) || 0;
-          else if (b.x >= 238 && b.x < 275) heightVal = parseFloat(b.text) || 0;
+          else if (b.x < 238) {
+            const n = parseFloat(b.text);
+            if (n > 0) widthVal = n;
+          } else if (b.x >= 238 && b.x < 275) {
+            const n = parseFloat(b.text);
+            if (n > 0) heightVal = n;
+          }
         });
 
         // Guard against header labels captured as values
@@ -466,25 +471,7 @@ export const StickerUploaderModal: React.FC<StickerUploaderModalProps> = ({ open
         const finalBarcode = detectedBarcode || formatGenericBarcode(sfoNoVal || detectedSFO || orderNo || `SFO${pageNum}`, posNoVal || pageNum, BARCODE_PREFIX);
 
         // 3. Dynamic Customer Name Extraction
-        const custCandidates = textBlocks.filter((b) => {
-          const text = b.text.trim();
-          if (text.length < 3) return false;
-          if (/order|sfo|batch|ob|width|height|qty|pos|opt\.?date|del\.?date|project|glass\s*code|cut\//i.test(text)) return false;
-          if (/^\d+([xX*]\d+)?$/.test(text)) return false;
-          // Look for company keywords or location in the upper middle area below header
-          const hasCompanyTerm = /\b(l\.?l\.?c|llc|ltd|limited|inc|corp|co\.|aluminium|aluminum|glass|industries|fitout|contracting|fabrication|facades|metals|cladding|systems|architecture|trading)\b/i.test(text);
-          const inCustomerZone = b.y >= headerY - 50 && b.y <= headerY - 20;
-          return hasCompanyTerm || inCustomerZone;
-        });
-
-        let custName = "";
-        if (custCandidates.length > 0) {
-          // Prioritize one with company term
-          const priorityCust = custCandidates.find((b) =>
-            /\b(l\.?l\.?c|llc|ltd|limited|inc|corp|aluminium|aluminum|glass|industries|fitout|contracting|fabrication|facades|metals)\b/i.test(b.text)
-          );
-          custName = (priorityCust || custCandidates[0]).text.trim();
-        }
+        const custName = extractStickerCustomerName(textBlocks, headerY);
         if (!detectedCustomer && custName) detectedCustomer = custName;
 
         // 4. Dynamic Project Name Extraction
@@ -555,7 +542,7 @@ export const StickerUploaderModal: React.FC<StickerUploaderModalProps> = ({ open
 
         if (!primaryPane) {
           const directPane = textBlocks.find(
-            (b) => b.text.trim().length > 0 && b.y >= 70 && b.y <= 110 && b.x < 80 && /\b(\d+MM|CLEAR|CARDINAL|LOW[- ]?E|STOPRAY|SUNGUARD|SN\b|SYP|YKN|YBR|TINT|TEMPERED|LAM|FLOAT)\b/i.test(b.text)
+            (b) => b.text.trim().length > 0 && b.y >= 70 && b.y <= 110 && b.x < 80 && /\b(\d+MM|CLEAR|CARDINAL|LOW[- ]?E|STOPRAY|SUNGUARD|IPLUS|SN\b|SYP|YKN|YBR|TINT|TEMPERED|LAM|FLOAT)\b/i.test(b.text)
           );
           primaryPane = directPane?.text?.trim() || "";
         }
@@ -704,7 +691,7 @@ export const StickerUploaderModal: React.FC<StickerUploaderModalProps> = ({ open
 
       // Check full text corpus from PDF and makeup lines to distinguish Lamination from DGU
       const fileNameStr = uploadedFile?.name || file?.name || "";
-      const corpusLower = (fileNameStr + " " + fullCorpusText).toLowerCase();
+      const corpusLower = (fileNameStr + " " + corpusPages.join(" ")).toLowerCase();
       const hasSpacer = /\b(spacer|dgu|igu|double\s*glaz)\b/i.test(corpusLower);
       const hasInterlayer = /\b(pvb|sgp|eva|lamination|laminated|lami|lam)\b/i.test(corpusLower);
 

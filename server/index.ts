@@ -23,6 +23,7 @@ import {
   handleStickerUpload,
   handleCheckStickerDuplicates,
   handleGetDashboardStats,
+  handleGetProductionItems,
   handleGetReports,
   handleGetNotifications,
   handleMarkAllNotificationsRead,
@@ -160,7 +161,7 @@ function rateLimiter(options: { windowMs?: number; max?: number } = {}) {
 let appInitPromise: Promise<void> | null = null;
 
 export async function initAppDatabases(): Promise<void> {
-  if (appInitPromise) return appInitPromise;
+  if (appInitPromise && glassItemsDatabase.length > 0) return appInitPromise;
 
   appInitPromise = (async () => {
     try {
@@ -205,8 +206,8 @@ export function createServer() {
 
   // Middleware
   app.use(cors());
-  app.use(express.json({ limit: "25mb" }));
-  app.use(express.urlencoded({ extended: true, limit: "25mb" }));
+  app.use(express.json({ limit: "50mb" }));
+  app.use(express.urlencoded({ extended: true, limit: "50mb" }));
   const rateMax = parseInt(process.env.RATE_LIMIT_MAX || "", 10) || 5000;
   app.use(rateLimiter({ windowMs: 15 * 60 * 1000, max: rateMax }));
 
@@ -329,6 +330,7 @@ export function createServer() {
   apiV1.post("/sticker/upload", requireRole(["Admin", "Supervisor"]), handleStickerUpload);
   apiV1.post("/sticker/check-duplicates", handleCheckStickerDuplicates);
   apiV1.get("/production/dashboard", handleGetDashboardStats);
+  apiV1.get("/production/items", handleGetProductionItems);
   apiV1.get("/reports", handleGetReports);
   apiV1.get("/notifications", handleGetNotifications);
   apiV1.patch("/notifications/read-all", handleMarkAllNotificationsRead);

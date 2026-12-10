@@ -6,7 +6,7 @@ export interface UseBarcodeScannerOptions {
   onScan: (barcode: string) => void;
   /** Minimum length of barcode (default: 3) */
   minLen?: number;
-  /** Maximum inter-character arrival time in milliseconds for hardware scanner detection (default: 70ms) */
+  /** Maximum inter-character arrival time in milliseconds for hardware scanner detection (default: 150ms) */
   maxIntervalMs?: number;
   /** Cooldown time in ms between duplicate scans of the exact same barcode (default: 1800ms) */
   duplicateCooldownMs?: number;
@@ -40,11 +40,59 @@ let lastKeyTime = 0;
 let isScannerBurst = false;
 let charCountBurst = 0;
 let resetTimer: ReturnType<typeof setTimeout> | null = null;
+let burstFlushTimer: ReturnType<typeof setTimeout> | null = null;
 let globalLastScannedBarcode = "";
 let globalLastScanEpoch = 0;
 let isGlobalListenerAttached = false;
 let focusedInputElement: (HTMLInputElement | HTMLTextAreaElement) | null = null;
 let valueBeforeBurst = "";
+
+function dispatchCandidate(
+  candidate: string,
+  isInputElement: boolean | null,
+  wasBurst: boolean,
+  e?: KeyboardEvent
+) {
+  if (!candidate) return;
+
+  const sortedScanners = [...registeredScanners].sort((a, b) => {
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    return b.id - a.id;
+  });
+
+  for (const scanner of sortedScanners) {
+    if (candidate.length < scanner.minLen) continue;
+    if (isInputElement && !wasBurst && scanner.ignoreWhenInputFocused) continue;
+    if (scanner.validate && !scanner.validate(candidate)) continue;
+
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+
+    const nowEpoch = Date.now();
+    const cooldown = scanner.duplicateCooldownMs ?? 400;
+    if (
+      globalLastScannedBarcode === candidate &&
+      nowEpoch - globalLastScanEpoch < cooldown
+    ) {
+      return;
+    }
+
+    globalLastScannedBarcode = candidate;
+    globalLastScanEpoch = nowEpoch;
+    scanner.onScanRef.current(candidate);
+    return;
+  }
+}
+
+function clearScanBuffers() {
+  globalBuffer = "";
+  isScannerBurst = false;
+  charCountBurst = 0;
+  focusedInputElement = null;
+  valueBeforeBurst = "";
+}
 
 function handleGlobalKeyDown(e: KeyboardEvent) {
   if (registeredScanners.length === 0 || !e || !e.key || typeof e.key !== "string") return;
@@ -61,68 +109,23 @@ function handleGlobalKeyDown(e: KeyboardEvent) {
   const elapsed = now - lastKeyTime;
   lastKeyTime = now;
 
-  // Clear any pending inactivity timeout
   if (resetTimer) {
     clearTimeout(resetTimer);
     resetTimer = null;
   }
-  // Schedule safety reset after 1000ms of inactivity
-  resetTimer = setTimeout(() => {
-    globalBuffer = "";
-    isScannerBurst = false;
-    charCountBurst = 0;
-    focusedInputElement = null;
-    valueBeforeBurst = "";
-  }, 1000);
+  if (burstFlushTimer) {
+    clearTimeout(burstFlushTimer);
+    burstFlushTimer = null;
+  }
+  resetTimer = setTimeout(clearScanBuffers, 1000);
 
   // Handle Enter or Tab (Scanner gun termination suffix)
   if (e.key === "Enter" || e.key === "Tab") {
     const rawCandidate = globalBuffer.trim();
     const candidate = cleanScannedBarcode(rawCandidate);
     const wasBurst = isScannerBurst && charCountBurst >= 3;
-
-    // Reset buffer
-    globalBuffer = "";
-    isScannerBurst = false;
-    charCountBurst = 0;
-    focusedInputElement = null;
-    valueBeforeBurst = "";
-
-    if (!candidate) return;
-
-    // Sort registered scanners by priority descending, then by id descending (most recently registered first)
-    const sortedScanners = [...registeredScanners].sort((a, b) => {
-      if (b.priority !== a.priority) return b.priority - a.priority;
-      return b.id - a.id;
-    });
-
-    // Find the highest-priority scanner that accepts this candidate
-    for (const scanner of sortedScanners) {
-      if (candidate.length < scanner.minLen) continue;
-      if (isInputElement && !wasBurst && scanner.ignoreWhenInputFocused) continue;
-      if (scanner.validate && !scanner.validate(candidate)) continue;
-
-      // Intercept and prevent default newline / button press on detected scanner code
-      e.preventDefault();
-      e.stopPropagation();
-
-      // Debounce hardware trigger repeat bursts on the same barcode
-      const nowEpoch = Date.now();
-      const cooldown = scanner.duplicateCooldownMs ?? 400;
-      if (
-        globalLastScannedBarcode === candidate &&
-        nowEpoch - globalLastScanEpoch < cooldown
-      ) {
-        return;
-      }
-
-      globalLastScannedBarcode = candidate;
-      globalLastScanEpoch = nowEpoch;
-
-      // Dispatch directly to the active target scanner
-      scanner.onScanRef.current(candidate);
-      return;
-    }
+    clearScanBuffers();
+    dispatchCandidate(candidate, isInputElement, wasBurst, e);
     return;
   }
 
@@ -138,10 +141,10 @@ function handleGlobalKeyDown(e: KeyboardEvent) {
     return;
   }
 
-  // Detect hardware scanner typing speed (hardware scanners transmit at 5-40ms per character)
+  // Detect hardware scanner typing speed (hardware scanners transmit at 5-120ms per character)
   const maxInterval = registeredScanners.length > 0
     ? Math.max(...registeredScanners.map((s) => s.maxIntervalMs))
-    : 70;
+    : 150;
 
   if (elapsed > maxInterval) {
     // Gap too long: human typing or first character of a scanner burst
@@ -151,12 +154,21 @@ function handleGlobalKeyDown(e: KeyboardEvent) {
     focusedInputElement = null;
     valueBeforeBurst = "";
   } else {
-    // Fast burst typical of hardware barcode scanners (<70ms/char)
+    // Fast burst typical of hardware barcode scanners
     globalBuffer += e.key;
     charCountBurst += 1;
-    if (charCountBurst >= 4) {
+    if (charCountBurst >= 3) {
       isScannerBurst = true;
     }
+  }
+
+  // Fallback for scanner guns not configured with an Enter/Tab suffix (outside text inputs)
+  if (!isInputElement && isScannerBurst && charCountBurst >= 6) {
+    burstFlushTimer = setTimeout(() => {
+      const candidate = cleanScannedBarcode(globalBuffer.trim());
+      clearScanBuffers();
+      dispatchCandidate(candidate, false, true);
+    }, 250);
   }
 }
 
@@ -189,7 +201,7 @@ export function simulateBarcodeScan(rawCode: string): boolean {
 export function useBarcodeScanner({
   onScan,
   minLen = 3,
-  maxIntervalMs = 70,
+  maxIntervalMs = 150,
   duplicateCooldownMs = 400,
   enabled = true,
   ignoreWhenInputFocused = true,
@@ -236,6 +248,10 @@ export function useBarcodeScanner({
         if (resetTimer) {
           clearTimeout(resetTimer);
           resetTimer = null;
+        }
+        if (burstFlushTimer) {
+          clearTimeout(burstFlushTimer);
+          burstFlushTimer = null;
         }
       }
     };

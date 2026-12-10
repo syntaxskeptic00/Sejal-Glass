@@ -783,5 +783,38 @@ export function getActivePackingShift(): "Day" | "Night" {
   }
 }
 
+/**
+ * Extracts customer name from PDF sticker text blocks without rejecting company names
+ * containing substrings like "ob" (e.g. SOBHA) or picking right-margin "DEL. DATE" / "NO LOGO".
+ */
+export function extractStickerCustomerName(
+  textBlocks: Array<{ text: string; x: number; y: number }>,
+  headerY: number
+): string {
+  const custCandidates = textBlocks.filter((b) => {
+    const text = b.text.trim();
+    if (text.length < 3) return false;
+    if (/\b(?:order|sfo|batch|ob|width|height|qty|pos|project)\b|opt\.?\s*date|del\.?\s*date|glass\s*code|cut\/|no\s*logo/i.test(text)) {
+      return false;
+    }
+    if (/^\d+([xX*]\d+)?$/.test(text)) return false;
+    const hasCompanyTerm =
+      /\b(l\.?l\.?c|llc|ltd|limited|inc|corp|co\.|aluminium|aluminum|glass|industries|fitout|contracting|fabrication|facades|metals|cladding|systems|architecture|trading)\b/i.test(
+        text
+      );
+    const inCustomerZone = b.y >= headerY - 50 && b.y <= headerY - 20;
+    return hasCompanyTerm || inCustomerZone;
+  });
+
+  if (custCandidates.length === 0) return "";
+  const priorityCust = custCandidates.find((b) =>
+    /\b(l\.?l\.?c|llc|ltd|limited|inc|corp|aluminium|aluminum|glass|industries|fitout|contracting|fabrication|facades|metals)\b/i.test(
+      b.text
+    )
+  );
+  return (priorityCust || custCandidates[0]).text.trim();
+}
+
+
 
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { cn, formatBatchNumber, getDistinctPiDisplay, isLaminatedGlass, isDguGlass, isDguStickerPairMatch, isLaminationStickerPairMatch, getItemFinish, getGlassPaneRole, parseRackInfo, isItemInPackingStage, isItemInFinishedStage, isItemCompleted } from "./utils";
+import { cn, formatBatchNumber, getDistinctPiDisplay, isLaminatedGlass, isDguGlass, isDguStickerPairMatch, isLaminationStickerPairMatch, getItemFinish, getGlassPaneRole, parseRackInfo, isItemInPackingStage, isItemInFinishedStage, isItemCompleted, extractStickerCustomerName } from "./utils";
 
 describe("cn function", () => {
   it("should merge classes correctly", () => {
@@ -484,6 +484,28 @@ describe("countPairingBufferUnits", () => {
     expect(countPairingBufferUnits([...postLamClear, ...preLamClear])).toBe(17);
   });
 });
+
+describe("extractStickerCustomerName", () => {
+  it("keeps SOBHA customer names and excludes DEL. DATE and NO LOGO margin labels", () => {
+    const blocks = [
+      { text: "ORDER #", x: 9.6, y: 156.8 },
+      { text: "DEL. DATE", x: 276.2, y: 128.6 },
+      { text: "NO LOGO", x: 249.7, y: 120.0 },
+      { text: "SOBHA FACADES IND LLC OPC – RAK B", x: 9.6, y: 118.8 },
+      { text: "PROJECT;", x: 9.6, y: 106.2 },
+      { text: "SOBHA_ONE", x: 56.3, y: 106.2 },
+    ];
+    expect(extractStickerCustomerName(blocks, 156.8)).toBe("SOBHA FACADES IND LLC OPC – RAK B");
+  });
+});
+
+describe("getItemFinish", () => {
+  it("treats AGC IPLUS on clear as Colour and plain CLEAR as Clear", () => {
+    expect(getItemFinish({ glassType: "8MM AGC IPLUS SOLID ON CLEAR", colorOrClear: "Clear" })).toBe("Colour");
+    expect(getItemFinish({ glassType: "8MM CLEAR", colorOrClear: "Clear" })).toBe("Clear");
+  });
+});
+
 
 
 

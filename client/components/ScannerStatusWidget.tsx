@@ -9,10 +9,8 @@ import {
   HelpCircle,
   Play,
   Settings2,
-  Camera,
 } from "lucide-react";
 import { scannerAudio } from "@/lib/audioBeep";
-import { CameraScannerModal } from "@/components/CameraScannerModal";
 import {
   Tooltip,
   TooltipContent,
@@ -40,7 +38,6 @@ export const ScannerStatusWidget: React.FC<ScannerStatusWidgetProps> = ({
   onSimulateScan,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const [isMuted, setIsMuted] = useState(() => scannerAudio.getMuted());
   const [testInput, setTestInput] = useState("");
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -228,18 +225,6 @@ export const ScannerStatusWidget: React.FC<ScannerStatusWidgetProps> = ({
               type="button"
               onClick={() => {
                 setIsOpen(false);
-                setCameraModalOpen(true);
-              }}
-              className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
-            >
-              <Camera className="w-4 h-4" />
-              Scan with Phone / Device Camera
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setIsOpen(false);
                 onOpenScanModal();
               }}
               className="w-full py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
@@ -267,18 +252,6 @@ export const ScannerStatusWidget: React.FC<ScannerStatusWidgetProps> = ({
             </form>
           </div>
         </div>
-      )}
-
-      {/* Camera Scanner Modal */}
-      {cameraModalOpen && (
-        <CameraScannerModal
-          open={cameraModalOpen}
-          onOpenChange={setCameraModalOpen}
-          onScan={(code) => {
-            onSimulateScan?.(code);
-          }}
-          title="Phone Camera Barcode & QR Scanner"
-        />
       )}
     </div>
   );

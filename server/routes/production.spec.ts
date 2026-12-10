@@ -3213,4 +3213,54 @@ describe("Batch Upload History & Worker Daily Progress Calculation", () => {
       if (idx !== -1) glassItemsDatabase.splice(idx, 1);
     });
   });
+
+  it("should support excludeDispatched, summaryOnly, paginated items, and monotonic serials", async () => {
+    const { handleGetDashboardStats, handleGetProductionItems } = await import("./production");
+    const { glassItemsDatabase, allocateNextSerialNumber } = await import("./pi");
+
+    const dispatchedItem = {
+      id: "test-disp-scale-1",
+      serialNumber: "S9991",
+      barcode: "BC-DISP-1",
+      currentStage: "Dispatched",
+      isDispatched: true,
+      status: "Completed",
+      qty: 1,
+    } as any;
+    const activeItem = {
+      id: "test-act-scale-1",
+      serialNumber: "S9992",
+      barcode: "BC-ACT-1",
+      currentStage: "Cutting",
+      isDispatched: false,
+      status: "Pending",
+      qty: 1,
+    } as any;
+
+    glassItemsDatabase.push(dispatchedItem, activeItem);
+
+    let exclData: any = null;
+    handleGetDashboardStats({ query: { excludeDispatched: "1" } } as any, { json: (d: any) => { exclData = d; } } as any, () => {});
+    expect(exclData.items.some((i: any) => i.id === "test-disp-scale-1")).toBe(false);
+    expect(exclData.items.some((i: any) => i.id === "test-act-scale-1")).toBe(true);
+
+    let summaryData: any = null;
+    handleGetDashboardStats({ query: { summaryOnly: "1" } } as any, { json: (d: any) => { summaryData = d; } } as any, () => {});
+    expect(summaryData.items).toBeUndefined();
+    expect(typeof summaryData.totalPI).toBe("number");
+
+    let pageData: any = null;
+    handleGetProductionItems({ query: { page: "1", limit: "1", excludeDispatched: "1" } } as any, { json: (d: any) => { pageData = d; } } as any, () => {});
+    expect(pageData.data.length).toBeLessThanOrEqual(1);
+    expect(pageData.pagination.limit).toBe(1);
+
+    const s1 = allocateNextSerialNumber();
+    const s2 = allocateNextSerialNumber();
+    expect(s1).not.toBe(s2);
+
+    [dispatchedItem, activeItem].forEach((r) => {
+      const idx = glassItemsDatabase.indexOf(r);
+      if (idx !== -1) glassItemsDatabase.splice(idx, 1);
+    });
+  });
 });

@@ -67,7 +67,13 @@ export const ProductionOverviewView: React.FC<ProductionOverviewViewProps> = ({
 }) => {
   const [stageFilter, setStageFilter] = useState<"ALL" | "Cutting" | "Polishing" | "Pairing" | "DGU" | "Lamination" | "Packing IGU" | "Auto Clave" | "Finished">("ALL");
   const [searchTerm, setSearchTerm] = useState("");
+  const [batchPage, setBatchPage] = useState(1);
+  const BATCH_PAGE_SIZE = 30;
   const [stationMenuOpen, setStationMenuOpen] = useState(false);
+
+  useEffect(() => {
+    setBatchPage(1);
+  }, [stageFilter, searchTerm]);
   const stationMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -828,14 +834,14 @@ export const ProductionOverviewView: React.FC<ProductionOverviewViewProps> = ({
           </div>
         </div>
 
-        {/* 4. Completed Pieces & Units */}
-        <div className="ppb-metric-card overview-small-card" onClick={() => onNavigateTab("finished")} style={{ cursor: 'pointer' }} title={`Quality Inspected: ${metrics.finishedUnits} Units ready for dispatch (${metrics.finishedCount} Glass Panes)`}>
+        {/* 4. Completed Units */}
+        <div className="ppb-metric-card overview-small-card" onClick={() => onNavigateTab("finished")} style={{ cursor: 'pointer' }} title={`Quality Inspected: ${metrics.finishedUnits} Units ready for dispatch`}>
           <div className="ppb-metric-main">
             <span className="ppb-metric-icon ppb-metric-icon-green"><CheckCircle className="w-5 h-5" /></span>
             <div className="ppb-metric-copy">
-              <h3>Completed Pieces</h3>
-              <strong>{metrics.finishedCount} <small style={{ fontSize: '10px', color: '#94a3b8' }}>Pcs</small></strong>
-              <div className="ppb-metric-change"><span className="ppb-metric-change-up">Ready</span><small>Dispatch ({metrics.finishedUnits} Units)</small></div>
+              <h3>Completed Units</h3>
+              <strong>{metrics.finishedUnits} <small style={{ fontSize: '10px', color: '#94a3b8' }}>Units</small></strong>
+              <div className="ppb-metric-change"><span className="ppb-metric-change-up">Ready</span><small>For Dispatch</small></div>
             </div>
           </div>
           <div className="ppb-metric-note ppb-note-green" title="Quality Inspected - Completed and Ready for Dispatch">
@@ -1097,7 +1103,7 @@ export const ProductionOverviewView: React.FC<ProductionOverviewViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredBatches.map((b) => (
+                {filteredBatches.slice((batchPage - 1) * BATCH_PAGE_SIZE, batchPage * BATCH_PAGE_SIZE).map((b) => (
                   <tr
                     key={b.id}
                     onClick={() => {
@@ -1253,6 +1259,38 @@ export const ProductionOverviewView: React.FC<ProductionOverviewViewProps> = ({
                 ))}
               </tbody>
             </table>
+            {filteredBatches.length > BATCH_PAGE_SIZE && (
+              <div className="flex items-center justify-between px-3 py-2.5 bg-slate-50/80 border-t border-slate-100 text-xs text-slate-600 font-semibold">
+                <span>
+                  Showing {(batchPage - 1) * BATCH_PAGE_SIZE + 1}–{Math.min(batchPage * BATCH_PAGE_SIZE, filteredBatches.length)} of {filteredBatches.length} batches
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={batchPage <= 1}
+                    onClick={() => setBatchPage((p) => Math.max(1, p - 1))}
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    Prev
+                  </Button>
+                  <span className="px-2 font-mono font-bold text-slate-700">
+                    {batchPage} / {Math.ceil(filteredBatches.length / BATCH_PAGE_SIZE)}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={batchPage >= Math.ceil(filteredBatches.length / BATCH_PAGE_SIZE)}
+                    onClick={() => setBatchPage((p) => Math.min(Math.ceil(filteredBatches.length / BATCH_PAGE_SIZE), p + 1))}
+                    className="h-7 px-2.5 text-xs"
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="py-8 px-4 text-center bg-slate-50/60 rounded-xl border border-dashed border-slate-200">

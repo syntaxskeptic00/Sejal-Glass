@@ -49,6 +49,25 @@ interface PersistedData {
 let isDbLoaded = false;
 let initDbPromise: Promise<void> | null = null;
 let saveDebounceTimer: NodeJS.Timeout | null = null;
+let maxSerialCounter = 0;
+
+/** Allocate monotonic serial numbers (S001, S002, ...) that never collide even after deletions. */
+export function allocateNextSerialNumber(): string {
+  if (maxSerialCounter < glassItemsDatabase.length) {
+    for (const item of glassItemsDatabase) {
+      const m = String(item.serialNumber || "").match(/^S(\d+)$/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (n > maxSerialCounter) maxSerialCounter = n;
+      }
+    }
+    if (maxSerialCounter < glassItemsDatabase.length) {
+      maxSerialCounter = glassItemsDatabase.length;
+    }
+  }
+  maxSerialCounter += 1;
+  return `S${String(maxSerialCounter).padStart(3, "0")}`;
+}
 
 /** Build an O(N) lookup from PI key variants to matching glass items. */
 function buildPiItemsLookup(): (pi: PIMaster) => GlassItem[] {
@@ -124,9 +143,29 @@ function normalizeLoadedProductionData(): boolean {
   });
 
   // Auto-heal unpaired DGU/Lamination items that jumped to DGU or Finished without a partner pane
-  const advancedPairingCandidates = glassItemsDatabase.filter(
-    (other) => other.status !== "Rejected" && (other.currentStage === "DGU" || other.currentStage === "Finished" || other.status === "Completed")
-  );
+  const advancedByPairId = new Map<string, GlassItem[]>();
+  const advancedByPos = new Map<string, GlassItem[]>();
+  const advancedNoPos: GlassItem[] = [];
+  for (const other of glassItemsDatabase) {
+    if (other.status === "Rejected" || (other.currentStage !== "DGU" && other.currentStage !== "Finished" && other.status !== "Completed")) {
+      continue;
+    }
+    const pairId = (other as any).dguPairId;
+    if (pairId) {
+      const list = advancedByPairId.get(pairId) || [];
+      list.push(other);
+      advancedByPairId.set(pairId, list);
+    }
+    const pos = other.posNo ? String(other.posNo).trim() : "";
+    if (pos) {
+      const list = advancedByPos.get(pos) || [];
+      list.push(other);
+      advancedByPos.set(pos, list);
+    } else {
+      advancedNoPos.push(other);
+    }
+  }
+
   glassItemsDatabase.forEach((item) => {
     if (!Array.isArray(item.processRoute) || !item.processRoute.includes("Pairing")) return;
     if (item.currentStage === "Cutting") return;
@@ -134,13 +173,21 @@ function normalizeLoadedProductionData(): boolean {
     if (item.currentStage === "DGU" || item.currentStage === "Finished" || item.status === "Completed") {
       const isDgu = item.glassCategory === "DGU" || item.processRoute.includes("DGU");
       const isCol = item.colorOrClear === "Colour" || String(item.category || "").toLowerCase().includes("colour");
+      const itemPairId = (item as any).dguPairId;
+      const itemPos = item.posNo ? String(item.posNo).trim() : "";
 
-      const hasPartner = advancedPairingCandidates.some((other) => {
+      const candidates = itemPairId && advancedByPairId.has(itemPairId)
+        ? advancedByPairId.get(itemPairId)!
+        : itemPos
+          ? [...(advancedByPos.get(itemPos) || []), ...advancedNoPos]
+          : [...advancedNoPos];
+
+      const hasPartner = candidates.some((other) => {
         if (other.id === item.id) return false;
-        if ((item as any).dguPairId && (other as any).dguPairId === (item as any).dguPairId) return true;
+        if (itemPairId && (other as any).dguPairId === itemPairId) return true;
         const isOtherCol = other.colorOrClear === "Colour" || String(other.category || "").toLowerCase().includes("colour");
         if (isDgu && isOtherCol === isCol) return false;
-        if (other.posNo && item.posNo && String(other.posNo).trim() !== String(item.posNo).trim()) return false;
+        if (other.posNo && item.posNo && String(other.posNo).trim() !== itemPos) return false;
         if (Math.abs((other.width || 0) - (item.width || 0)) >= 2) return false;
         if (Math.abs((other.height || 0) - (item.height || 0)) >= 2) return false;
         return true;
@@ -182,9 +229,7 @@ function normalizeLoadedProductionData(): boolean {
   const getPiItems = buildPiItemsLookup();
 
   piDatabase.forEach((pi) => {
-    const batchItems = glassItemsDatabase.filter(
-      (item) => item.piId === pi.id || (item.piNumber && item.piNumber === pi.piNumber)
-    );
+    const batchItems = getPiItems(pi);
 
     const batchFullText = (
       (pi.fileName || "") + " " +
@@ -466,8 +511,8 @@ function normalizeLoadedProductionData(): boolean {
 }
 
 export async function initProductionDatabase(force = false): Promise<void> {
-  if (isDbLoaded && !force) return;
-  if (initDbPromise && !force) return initDbPromise;
+  if (isDbLoaded && !force && glassItemsDatabase.length > 0) return;
+  if (initDbPromise && !force && glassItemsDatabase.length > 0) return initDbPromise;
 
   initDbPromise = (async () => {
     try {
@@ -523,7 +568,7 @@ export function saveDatabase(immediate = false): void {
     executeSave();
   } else {
     if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
-    saveDebounceTimer = setTimeout(executeSave, 150);
+    saveDebounceTimer = setTimeout(executeSave, 300);
   }
 }
 

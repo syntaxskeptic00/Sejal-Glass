@@ -23,7 +23,7 @@ import {
   findMatchingItemsByCode,
   countPairingBufferUnits,
 } from "../../shared/api";
-import { piDatabase, glassItemsDatabase, productionHistoryDatabase, rejectDatabase, reworkDatabase, notificationsDatabase, createAndBroadcastNotification, saveDatabase } from "./pi";
+import { piDatabase, glassItemsDatabase, productionHistoryDatabase, rejectDatabase, reworkDatabase, notificationsDatabase, createAndBroadcastNotification, saveDatabase, allocateNextSerialNumber } from "./pi";
 import { logger } from "../lib/logger";
 import { verifyToken } from "../lib/auth";
 import { findUserByUsernameOrEmail, getAllUserRecords } from "../lib/users";
@@ -3219,7 +3219,7 @@ export const handleExcelUpload: RequestHandler = (req, res) => {
     totalSqm += sqm;
     totalQty += qty;
 
-    const serialNumber = raw.serialNumber || `S${String(glassItemsDatabase.length + idx + 1).padStart(3, "0")}`;
+    const serialNumber = raw.serialNumber || allocateNextSerialNumber();
     const cleanSfo = String(sfoNo || raw.sfoNo || "1344").replace(/[^0-9]/g, "");
     const numPart = String(serialNumber).replace(/\D/g, "");
     const seqPad = (numPart || String(idx + 1)).padStart(4, "0").slice(-4);
@@ -3574,7 +3574,7 @@ export const handleStickerUpload: RequestHandler = (req, res) => {
       totalSqm += sqm;
       totalQty += qty;
 
-      const serialNumber = `S${String(glassItemsDatabase.length + idx + 1).padStart(3, "0")}`;
+      const serialNumber = allocateNextSerialNumber();
       const cleanSfo = String(raw.sfoNo || sfoNo || "1344").replace(/[^0-9]/g, "");
       const numPart = String(serialNumber).replace(/\D/g, "");
       const seqPad = (numPart || String(raw.posNo || idx + 1).replace(/[^0-9]/g, "")).padStart(4, "0").slice(-4);
@@ -3747,7 +3747,7 @@ export const handleStickerUpload: RequestHandler = (req, res) => {
         totalSqm += sqm;
         totalQty += qty;
 
-        const serialNumber = `S${String(glassItemsDatabase.length + globalItemIdx + 1).padStart(3, "0")}`;
+        const serialNumber = allocateNextSerialNumber();
         const cleanSfo = String(raw.sfoNo || sfoNo || "1344").replace(/[^0-9]/g, "");
         const numPart = String(serialNumber).replace(/\D/g, "");
         const seqPad = (numPart || String(raw.posNo || globalItemIdx + 1).replace(/[^0-9]/g, "")).padStart(4, "0").slice(-4);
@@ -3944,7 +3944,7 @@ export const handleStickerUpload: RequestHandler = (req, res) => {
 };
 
 // Dashboard Stats API
-export const handleGetDashboardStats: RequestHandler = (_req, res) => {
+export const handleGetDashboardStats: RequestHandler = (req, res) => {
   const totalPI = piDatabase.length;
   const uniquePdfFileNames = new Set(
     piDatabase
@@ -4171,11 +4171,50 @@ export const handleGetDashboardStats: RequestHandler = (_req, res) => {
   stats.pendingPackingIGU = pendingPackingIGU;
   stats.pendingPackingLami = pendingPackingLami;
 
+  const summaryOnly = req?.query?.summaryOnly === "1";
+  const excludeDispatched = req?.query?.excludeDispatched === "1";
+
+  if (summaryOnly) {
+    res.json(stats);
+    return;
+  }
+
   res.json({
     ...stats,
-    items: glassItemsDatabase,
+    items: excludeDispatched ? glassItemsDatabase.filter(isUndispatched) : glassItemsDatabase,
     rejects: rejectDatabase,
     reworks: reworkDatabase,
+  });
+};
+
+export const handleGetProductionItems: RequestHandler = (req, res) => {
+  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+  const limit = Math.min(Math.max(1, parseInt(req.query.limit as string, 10) || 50), 500);
+  const stage = String(req.query.stage || "").trim();
+  const excludeDispatched = req.query.excludeDispatched === "1";
+  const search = String(req.query.search || "").trim().toLowerCase();
+
+  let filtered = glassItemsDatabase;
+  if (excludeDispatched) {
+    filtered = filtered.filter((i) => !i.isDispatched && i.currentStage !== "Dispatched" && !(i as any).dispatchedAt);
+  }
+  if (stage) {
+    filtered = filtered.filter((i) => String(i.currentStage || "").toLowerCase() === stage.toLowerCase());
+  }
+  if (search) {
+    filtered = filtered.filter((i) =>
+      `${i.serialNumber || ""} ${i.barcode || ""} ${i.piNumber || ""} ${i.customerName || ""} ${i.projectName || ""} ${i.glassType || ""} ${i.posNo || ""}`
+        .toLowerCase()
+        .includes(search)
+    );
+  }
+
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const start = (page - 1) * limit;
+  res.json({
+    data: filtered.slice(start, start + limit),
+    pagination: { page, limit, total, totalPages },
   });
 };
 
@@ -4247,6 +4286,33 @@ export const handleClearAllNotifications: RequestHandler = (_req, res) => {
 export const handleGetReports: RequestHandler = (req, res) => {
   const page = parseInt(req.query.page as string, 10);
   const limit = Math.min(parseInt(req.query.limit as string, 10) || 50, 200);
+
+  if (req.query.historyOnly === "1") {
+    const opNames = String(req.query.operator || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    const stageQuery = String(req.query.stage || "").trim().toLowerCase();
+
+    const filteredHist = productionHistoryDatabase.filter((h) => {
+      if (isBatchUploadHistory(h)) return false;
+      if (stageQuery) {
+        const hStage = String(h.stage || "").toLowerCase();
+        const isDispatchMatch =
+          stageQuery === "dispatched" &&
+          (hStage === "dispatched" || (hStage === "finished" && (h.action === "Dispatched" || (h as any).newStatus === "Dispatched")));
+        if (hStage !== stageQuery && !isDispatchMatch) return false;
+      }
+      if (opNames.length > 0) {
+        const logOp = String(h.user || h.operator || "").toLowerCase();
+        if (!opNames.includes(logOp)) return false;
+      }
+      return true;
+    });
+
+    res.json({ history: { data: filteredHist.slice(0, limit) } });
+    return;
+  }
 
   // Auto-sync: Ensure all rejected glass items automatically exist in reworkDatabase with remake tickets to Cutting
   let syncChanged = false;

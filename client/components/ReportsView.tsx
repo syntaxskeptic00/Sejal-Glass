@@ -332,9 +332,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [autoSync, setAutoSync] = useState(true);
   const [lastSyncedTime, setLastSyncedTime] = useState<Date>(new Date());
 
-  // Filter States - Split search into PI / Batch filter and Position / Sticker filter
-  const [searchPi, setSearchPi] = useState("");
-  const [searchPos, setSearchPos] = useState("");
+  // Unified search filter across PI, Batch, Position, Barcode, and Customer
+  const [searchQuery, setSearchQuery] = useState("");
   const [selectedFinish, setSelectedFinish] = useState<"all" | "Colour" | "Clear">("all");
   const [selectedStage, setSelectedStage] = useState<string>("all");
   const [selectedStatus, setSelectedStatus] = useState<string>("all");
@@ -359,7 +358,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   };
 
   const isCustomerExpanded = (custName: string) => {
-    if (searchPi.trim().length > 0 || searchPos.trim().length > 0) {
+    if (searchQuery.trim().length > 0) {
       return expandedCustomers[custName] !== false; // Auto-expand when searching
     }
     return Boolean(expandedCustomers[custName]); // Default closed
@@ -373,7 +372,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   };
 
   const isBatchCardExpanded = (cardKey: string) => {
-    if (searchPi.trim().length > 0 || searchPos.trim().length > 0) {
+    if (searchQuery.trim().length > 0) {
       return expandedBatchCards[cardKey] !== false; // Auto-expand when searching
     }
     if (expandedBatchCards[cardKey] !== undefined) {
@@ -799,7 +798,24 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     return false;
   };
 
-  // Helper to test if a GlassItem matches searchPi, searchPos, and selectedFinish filters
+  // Match a target against one query token across PI/Batch and Position/Barcode/Specs fields
+  const matchSingleQuery = (target: any, query: string, defectivePane?: string): boolean => {
+    if (matchStrictPi(target, query) || matchStrictPos(target, query)) return true;
+    if (defectivePane && matchStrictPos({ serialNumber: defectivePane } as any, query)) return true;
+    return false;
+  };
+
+  // Match full phrase (e.g. customer or glass spec) OR all space/comma tokens (e.g. "6491 88")
+  const matchCombinedQuery = (target: any, query: string, defectivePane?: string): boolean => {
+    const trimmed = query.trim();
+    if (!trimmed) return true;
+    if (matchSingleQuery(target, trimmed, defectivePane)) return true;
+    const tokens = trimmed.split(/[\s,]+/).filter(Boolean);
+    if (tokens.length <= 1) return false;
+    return tokens.every((tok) => matchSingleQuery(target, tok, defectivePane));
+  };
+
+  // Helper to test if a GlassItem matches searchQuery and selectedFinish filters
   const matchesItemFilters = (
     item: GlassItem,
     cust: string,
@@ -810,26 +826,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       stage?: string;
     }
   ) => {
-    // 1. Strictly check PI / Batch / Identifier filter
-    if (searchPi.trim()) {
-      if (!matchStrictPi(item, searchPi) && !matchStrictPos(item, searchPi)) {
-        return false;
-      }
+    if (searchQuery.trim() && !matchCombinedQuery(item, searchQuery, extraFields?.defectivePane)) {
+      return false;
     }
 
-    // 2. Strictly check Pos / Position / Barcode filter
-    if (searchPos.trim()) {
-      const matchItemPos = matchStrictPos(item, searchPos);
-      const matchItemPi = matchStrictPi(item, searchPos);
-      const matchDefectSerial =
-        extraFields?.defectivePane &&
-        matchStrictPos({ serialNumber: extraFields.defectivePane } as any, searchPos);
-      if (!matchItemPos && !matchItemPi && !matchDefectSerial) {
-        return false;
-      }
-    }
-
-    // 3. Finish filter (Colour vs Clear)
+    // Finish filter (Colour vs Clear)
     if (selectedFinish !== "all") {
       const finish = getItemFinish(item);
       if (finish !== selectedFinish) {
@@ -844,38 +845,30 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const filteredPis = useMemo(() => {
     if (!reportData?.pis) return [];
     return reportData.pis.filter((pi) => {
-      // 1. PI / Batch / Item Identifier filter
-      if (searchPi.trim()) {
-        const directPiMatch = matchStrictPi(pi, searchPi);
-        if (!directPiMatch) {
-          const hasMatchingItem = (reportData.items || []).some(
-            (item) =>
-              (item.piNumber === pi.piNumber ||
-                item.piId === pi.id ||
-                item.piNumber === pi.id ||
-                item.batchNo === pi.batchNo ||
-                (item as any).orderNo === pi.piNumber ||
-                (item as any).orderNo === (pi as any).orderNo ||
-                (item.batchNo && (pi as any).batchNo && item.batchNo === (pi as any).batchNo)) &&
-              (matchStrictPi(item, searchPi) || matchStrictPos(item, searchPi))
-          );
-          if (!hasMatchingItem) return false;
-        }
-      }
-      // 2. Pos / Barcode filter: check if any item in this PI matches the query
-      if (searchPos.trim()) {
-        const hasMatchingPosItem = (reportData.items || []).some(
+      if (searchQuery.trim()) {
+        const trimmed = searchQuery.trim();
+        const tokens = trimmed.split(/[\s,]+/).filter(Boolean);
+        const piItems = (reportData.items || []).filter(
           (item) =>
-            (item.piNumber === pi.piNumber ||
-              item.piId === pi.id ||
-              item.piNumber === pi.id ||
-              item.batchNo === pi.batchNo ||
-              (item as any).orderNo === pi.piNumber ||
-              (item as any).orderNo === (pi as any).orderNo ||
-              (item.batchNo && (pi as any).batchNo && item.batchNo === (pi as any).batchNo)) &&
-            (matchStrictPos(item, searchPos) || matchStrictPi(item, searchPos))
+            item.piNumber === pi.piNumber ||
+            item.piId === pi.id ||
+            item.piNumber === pi.id ||
+            item.batchNo === pi.batchNo ||
+            (item as any).orderNo === pi.piNumber ||
+            (item as any).orderNo === (pi as any).orderNo ||
+            (item.batchNo && (pi as any).batchNo && item.batchNo === (pi as any).batchNo)
         );
-        if (!hasMatchingPosItem) return false;
+        const matchesPhrase =
+          matchStrictPi(pi, trimmed) ||
+          piItems.some((item) => matchSingleQuery(item, trimmed));
+        const matchesAllTokens =
+          tokens.length > 1 &&
+          tokens.every(
+            (tok) =>
+              matchStrictPi(pi, tok) ||
+              piItems.some((item) => matchSingleQuery(item, tok))
+          );
+        if (!matchesPhrase && !matchesAllTokens) return false;
       }
       // 3. Finish filter (Colour vs Clear)
       if (selectedFinish !== "all") {
@@ -899,7 +892,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       if (!isWithinDateRange(pi.createdAt)) return false;
       return true;
     });
-  }, [reportData?.pis, reportData?.items, searchPi, searchPos, selectedFinish, selectedCustomer, selectedStatus, selectedDateRange]);
+  }, [reportData?.pis, reportData?.items, searchQuery, selectedFinish, selectedCustomer, selectedStatus, selectedDateRange]);
 
   // 2. Filtered Glass Items
   const filteredItems = useMemo(() => {
@@ -913,7 +906,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       if (!isWithinDateRange(item.updatedAt || item.createdAt)) return false;
       return true;
     });
-  }, [reportData?.items, searchPi, searchPos, selectedFinish, selectedCustomer, selectedStage, selectedStatus, selectedDateRange]);
+  }, [reportData?.items, searchQuery, selectedFinish, selectedCustomer, selectedStage, selectedStatus, selectedDateRange]);
 
   // 3. Filtered Audit History
   const filteredHistory = useMemo(() => {
@@ -922,43 +915,26 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       const cust = getCustomerNameForItem(h.piNumber || h.itemOrBatch);
       if (selectedCustomer !== "all" && cust !== selectedCustomer) return false;
 
-      // 1. Strict & flexible PI / Batch / Identifier filter
-      if (searchPi.trim()) {
-        const matchedItem = (reportData?.items || []).find(
-          (i) => (h.serialNumber && i.serialNumber === h.serialNumber) || (h.itemId && i.id === h.itemId)
-        );
+      const matchedItem = (reportData?.items || []).find(
+        (i) => (h.serialNumber && i.serialNumber === h.serialNumber) || (h.itemId && i.id === h.itemId)
+      );
+
+      if (searchQuery.trim()) {
         const itemMock = matchedItem || {
           piNumber: h.piNumber,
           piId: h.piNumber,
           orderNo: h.itemOrBatch,
           batchNo: h.piNumber,
+          posNo: h.itemOrBatch,
           serialNumber: h.serialNumber,
           barcode: h.barcode || h.serialNumber,
           itemCode: h.itemOrBatch,
         };
-        if (!matchStrictPi(itemMock, searchPi) && !matchStrictPos(itemMock, searchPi)) return false;
-      }
-
-      // 2. Strict & flexible Position / Barcode filter
-      if (searchPos.trim()) {
-        const matchedItem = (reportData?.items || []).find(
-          (i) => (h.serialNumber && i.serialNumber === h.serialNumber) || (h.itemId && i.id === h.itemId)
-        );
-        const itemMock = matchedItem || {
-          serialNumber: h.serialNumber,
-          barcode: h.barcode || h.serialNumber,
-          posNo: h.itemOrBatch,
-          piNumber: h.piNumber,
-          batchNo: h.piNumber,
-        };
-        if (!matchStrictPos(itemMock, searchPos) && !matchStrictPi(itemMock, searchPos)) return false;
+        if (!matchCombinedQuery(itemMock, searchQuery)) return false;
       }
 
       // 3. Finish filter
       if (selectedFinish !== "all") {
-        const matchedItem = (reportData?.items || []).find(
-          (i) => (h.serialNumber && i.serialNumber === h.serialNumber) || (h.itemId && i.id === h.itemId)
-        );
         const glassType = matchedItem?.glassType || (h as any).glassType;
         if (glassType) {
           const hFinish = getItemFinish({ glassType } as any);
@@ -970,7 +946,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       if (!isWithinDateRange(h.timestamp)) return false;
       return true;
     });
-  }, [reportData?.history, reportData?.items, searchPi, searchPos, selectedFinish, selectedCustomer, selectedStage, selectedDateRange]);
+  }, [reportData?.history, reportData?.items, searchQuery, selectedFinish, selectedCustomer, selectedStage, selectedDateRange]);
 
   // 4. Quality Rejects Log - Customer-Wise Grouping with All Stickers Visible
   const rejectCustomerGroups = useMemo(() => {
@@ -1063,7 +1039,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     });
 
     return groups;
-  }, [reportData, searchPi, searchPos, selectedFinish, selectedCustomer, selectedStage, selectedDateRange, rejectsFilterMode, rejectMap]);
+  }, [reportData, searchQuery, selectedFinish, selectedCustomer, selectedStage, selectedDateRange, rejectsFilterMode, rejectMap]);
 
   // Total reject items count in filtered view
   const totalRejectsInFilter = useMemo(() => {
@@ -1203,7 +1179,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     });
 
     return groups;
-  }, [reportData, searchPi, searchPos, selectedFinish, selectedCustomer, selectedStage, selectedDateRange, reworksFilterMode, reworkMap, rejectMap]);
+  }, [reportData, searchQuery, selectedFinish, selectedCustomer, selectedStage, selectedDateRange, reworksFilterMode, reworkMap, rejectMap]);
 
   // Total rework items count in filtered view
   const totalReworksInFilter = useMemo(() => {
@@ -1422,8 +1398,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   };
 
   const clearFilters = () => {
-    setSearchPi("");
-    setSearchPos("");
+    setSearchQuery("");
     setSelectedFinish("all");
     setSelectedCustomer("all");
     setSelectedStage("all");
@@ -1434,8 +1409,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   };
 
   const hasActiveFilters =
-    searchPi !== "" ||
-    searchPos !== "" ||
+    searchQuery !== "" ||
     selectedFinish !== "all" ||
     selectedCustomer !== "all" ||
     selectedStage !== "all" ||
@@ -1445,9 +1419,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     reworksFilterMode !== "all";
 
   const handleManualSearch = () => {
-    const q1 = searchPi.trim();
-    const q2 = searchPos.trim();
-    if (!q1 && !q2) {
+    const q = searchQuery.trim();
+    if (!q) {
       toast.info("Type a Batch #, PI #, POS #, or Barcode to filter records");
       return;
     }
@@ -1473,9 +1446,70 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     if (count > 0) {
       toast.success(`Found ${count} matching ${label}`);
     } else {
-      toast.warning(`No ${label} matched "${q1 || q2}" in this view`);
+      toast.warning(`No ${label} matched "${q}" in this view`);
     }
   };
+
+  const renderCombinedSearchBar = (fullWidth = false) => (
+    <div
+      className={
+        fullWidth
+          ? "flex flex-wrap items-center gap-2.5"
+          : "flex items-center gap-2 flex-1 min-w-[260px] max-w-xl"
+      }
+    >
+      <div className="relative flex-1 min-w-[200px]">
+        <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-indigo-500 pointer-events-none" />
+        <Input
+          type="text"
+          placeholder="Search PI #, Batch #, Position #, Barcode, Customer (e.g. 6491 88)..."
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") handleManualSearch();
+          }}
+          className={`pl-8 pr-7 h-8 text-xs font-medium border-slate-200 ${
+            fullWidth ? "bg-slate-50/60 w-full" : "bg-white"
+          } focus:bg-white rounded-lg`}
+        />
+        {searchQuery && (
+          <button
+            type="button"
+            onClick={() => setSearchQuery("")}
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+            title="Clear search"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        )}
+      </div>
+
+      <Button
+        type="button"
+        size="sm"
+        variant="default"
+        onClick={handleManualSearch}
+        className="h-8 px-3 text-xs font-bold bg-gradient-to-r from-indigo-500 to-indigo-700 hover:bg-indigo-700 text-white rounded-lg shadow-2xs flex items-center gap-1.5 cursor-pointer shrink-0 transition-transform active:scale-95"
+      >
+        <Search className="w-3.5 h-3.5" />
+        <span>Search</span>
+      </Button>
+
+      {searchQuery && (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => setSearchQuery("")}
+          className={`h-8 ${fullWidth ? "px-2.5" : "px-2"} text-xs font-bold text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg gap-1 shrink-0`}
+          title="Reset search"
+        >
+          <X className="w-3.5 h-3.5" />
+          <span>{fullWidth ? "Clear Search" : "Clear"}</span>
+        </Button>
+      )}
+    </div>
+  );
 
   if (loading) {
     return (
@@ -1931,85 +1965,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <div>
             {/* Tab Search Toolbar */}
             <div className="p-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 flex-1 min-w-[320px] max-w-xl">
-                {/* 1. PI / Batch Search Input */}
-                <div className="relative flex-1 min-w-[140px]">
-                  <FileText className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-blue-500 pointer-events-none" />
-                  <Input
-                    type="text"
-                    placeholder="Search PI # / Batch #..."
-                    value={searchPi}
-                    onChange={(e) => setSearchPi(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleManualSearch();
-                    }}
-                    className="pl-8 pr-7 h-8 text-xs font-medium border-slate-200 bg-white focus:bg-white rounded-lg"
-                  />
-                  {searchPi && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchPi("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                      title="Clear PI search"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                {/* 2. Position # / Sticker Search Input */}
-                <div className="relative flex-1 min-w-[140px]">
-                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-purple-500 pointer-events-none" />
-                  <Input
-                    type="text"
-                    placeholder="Search Position # (e.g. 1, 2)..."
-                    value={searchPos}
-                    onChange={(e) => setSearchPos(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleManualSearch();
-                    }}
-                    className="pl-8 pr-7 h-8 text-xs font-medium border-slate-200 bg-white focus:bg-white rounded-lg"
-                  />
-                  {searchPos && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchPos("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                      title="Clear Pos search"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  onClick={handleManualSearch}
-                  className="h-8 px-3 text-xs font-bold bg-gradient-to-r from-indigo-500 to-indigo-700 hover:bg-indigo-700 text-white rounded-lg shadow-2xs flex items-center gap-1.5 cursor-pointer shrink-0 transition-transform active:scale-95"
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <span>Search</span>
-                </Button>
-
-                {(searchPi || searchPos) && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setSearchPi("");
-                      setSearchPos("");
-                    }}
-                    className="h-8 px-2 text-xs font-bold text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg gap-1 shrink-0"
-                    title="Reset search"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Clear</span>
-                  </Button>
-                )}
-              </div>
+              {renderCombinedSearchBar(false)}
 
               {/* Finish Filter: All / Colour / Clear */}
               <div className="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-bold">
@@ -2143,85 +2099,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <div>
             {/* Tab Search Toolbar */}
             <div className="p-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 flex-1 min-w-[320px] max-w-xl">
-                {/* 1. PI / Batch Search Input */}
-                <div className="relative flex-1 min-w-[140px]">
-                  <FileText className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-blue-500 pointer-events-none" />
-                  <Input
-                    type="text"
-                    placeholder="Search PI # / Batch #..."
-                    value={searchPi}
-                    onChange={(e) => setSearchPi(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleManualSearch();
-                    }}
-                    className="pl-8 pr-7 h-8 text-xs font-medium border-slate-200 bg-white focus:bg-white rounded-lg"
-                  />
-                  {searchPi && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchPi("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                      title="Clear PI search"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                {/* 2. Position # / Sticker Search Input */}
-                <div className="relative flex-1 min-w-[140px]">
-                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-purple-500 pointer-events-none" />
-                  <Input
-                    type="text"
-                    placeholder="Search Position # (e.g. 1, 2)..."
-                    value={searchPos}
-                    onChange={(e) => setSearchPos(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleManualSearch();
-                    }}
-                    className="pl-8 pr-7 h-8 text-xs font-medium border-slate-200 bg-white focus:bg-white rounded-lg"
-                  />
-                  {searchPos && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchPos("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                      title="Clear Pos search"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  onClick={handleManualSearch}
-                  className="h-8 px-3 text-xs font-bold bg-gradient-to-r from-indigo-500 to-indigo-700 hover:bg-indigo-700 text-white rounded-lg shadow-2xs flex items-center gap-1.5 cursor-pointer shrink-0 transition-transform active:scale-95"
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <span>Search</span>
-                </Button>
-
-                {(searchPi || searchPos) && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setSearchPi("");
-                      setSearchPos("");
-                    }}
-                    className="h-8 px-2 text-xs font-bold text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg gap-1 shrink-0"
-                    title="Reset search"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Clear</span>
-                  </Button>
-                )}
-              </div>
+              {renderCombinedSearchBar(false)}
 
               {/* Finish Filter: All / Colour / Clear */}
               <div className="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-bold">
@@ -2459,85 +2337,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <div>
             {/* Tab Search Toolbar */}
             <div className="p-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 flex-1 min-w-[320px] max-w-xl">
-                {/* 1. PI / Batch Search Input */}
-                <div className="relative flex-1 min-w-[140px]">
-                  <FileText className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-blue-500 pointer-events-none" />
-                  <Input
-                    type="text"
-                    placeholder="Search PI # / Batch #..."
-                    value={searchPi}
-                    onChange={(e) => setSearchPi(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleManualSearch();
-                    }}
-                    className="pl-8 pr-7 h-8 text-xs font-medium border-slate-200 bg-white focus:bg-white rounded-lg"
-                  />
-                  {searchPi && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchPi("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                      title="Clear PI search"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                {/* 2. Position # / Sticker Search Input */}
-                <div className="relative flex-1 min-w-[140px]">
-                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-purple-500 pointer-events-none" />
-                  <Input
-                    type="text"
-                    placeholder="Search Position # (e.g. 1, 2)..."
-                    value={searchPos}
-                    onChange={(e) => setSearchPos(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleManualSearch();
-                    }}
-                    className="pl-8 pr-7 h-8 text-xs font-medium border-slate-200 bg-white focus:bg-white rounded-lg"
-                  />
-                  {searchPos && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchPos("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                      title="Clear Pos search"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  onClick={handleManualSearch}
-                  className="h-8 px-3 text-xs font-bold bg-gradient-to-r from-indigo-500 to-indigo-700 hover:bg-indigo-700 text-white rounded-lg shadow-2xs flex items-center gap-1.5 cursor-pointer shrink-0 transition-transform active:scale-95"
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <span>Search</span>
-                </Button>
-
-                {(searchPi || searchPos) && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setSearchPi("");
-                      setSearchPos("");
-                    }}
-                    className="h-8 px-2 text-xs font-bold text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg gap-1 shrink-0"
-                    title="Reset search"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Clear</span>
-                  </Button>
-                )}
-              </div>
+              {renderCombinedSearchBar(false)}
 
               {/* Finish Filter: All / Colour / Clear */}
               <div className="inline-flex bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs font-bold">
@@ -2823,85 +2623,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 </div>
               </div>
 
-              {/* Row 2: Search Inputs Bar (Comfortable Full Width, No Text Cutoff) */}
-              <div className="flex flex-wrap items-center gap-2.5">
-                {/* 1. PI / Batch Search Input */}
-                <div className="relative flex-1 min-w-[200px]">
-                  <FileText className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-blue-500 pointer-events-none" />
-                  <Input
-                    type="text"
-                    placeholder="Search PI # / Batch # (e.g. 5442, SFO-9281)..."
-                    value={searchPi}
-                    onChange={(e) => setSearchPi(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleManualSearch();
-                    }}
-                    className="pl-8 pr-7 h-8 text-xs font-medium border-slate-200 bg-slate-50/60 focus:bg-white rounded-lg w-full"
-                  />
-                  {searchPi && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchPi("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                      title="Clear PI search"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                {/* 2. Position # / Sticker Search Input */}
-                <div className="relative flex-1 min-w-[200px]">
-                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-purple-500 pointer-events-none" />
-                  <Input
-                    type="text"
-                    placeholder="Search Position # or Barcode (e.g. 1, 2, SEJ-012)..."
-                    value={searchPos}
-                    onChange={(e) => setSearchPos(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleManualSearch();
-                    }}
-                    className="pl-8 pr-7 h-8 text-xs font-medium border-slate-200 bg-slate-50/60 focus:bg-white rounded-lg w-full"
-                  />
-                  {searchPos && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchPos("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                      title="Clear Pos search"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  onClick={handleManualSearch}
-                  className="h-8 px-3 text-xs font-bold bg-gradient-to-r from-indigo-500 to-indigo-700 hover:bg-indigo-700 text-white rounded-lg shadow-2xs flex items-center gap-1.5 cursor-pointer shrink-0 transition-transform active:scale-95"
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <span>Search</span>
-                </Button>
-
-                {(searchPi || searchPos) && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setSearchPi("");
-                      setSearchPos("");
-                    }}
-                    className="h-8 px-2.5 text-xs font-bold text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg gap-1 shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Clear Search</span>
-                  </Button>
-                )}
-              </div>
+              {/* Row 2: Combined Search Bar */}
+              {renderCombinedSearchBar(true)}
             </div>
 
             {/* Customer-Wise Accordion Groups */}
@@ -3547,85 +3270,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 </div>
               </div>
 
-              {/* Row 2: Search Inputs Bar (Comfortable Full Width, No Text Cutoff) */}
-              <div className="flex flex-wrap items-center gap-2.5">
-                {/* 1. PI / Batch Search Input */}
-                <div className="relative flex-1 min-w-[200px]">
-                  <FileText className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-blue-500 pointer-events-none" />
-                  <Input
-                    type="text"
-                    placeholder="Search PI # / Batch # (e.g. 5442, SFO-9281)..."
-                    value={searchPi}
-                    onChange={(e) => setSearchPi(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleManualSearch();
-                    }}
-                    className="pl-8 pr-7 h-8 text-xs font-medium border-slate-200 bg-slate-50/60 focus:bg-white rounded-lg w-full"
-                  />
-                  {searchPi && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchPi("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                      title="Clear PI search"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                {/* 2. Position # / Sticker Search Input */}
-                <div className="relative flex-1 min-w-[200px]">
-                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-purple-500 pointer-events-none" />
-                  <Input
-                    type="text"
-                    placeholder="Search Position # or Barcode (e.g. 1, 2, SEJ-012)..."
-                    value={searchPos}
-                    onChange={(e) => setSearchPos(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") handleManualSearch();
-                    }}
-                    className="pl-8 pr-7 h-8 text-xs font-medium border-slate-200 bg-slate-50/60 focus:bg-white rounded-lg w-full"
-                  />
-                  {searchPos && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchPos("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
-                      title="Clear Pos search"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  onClick={handleManualSearch}
-                  className="h-8 px-3 text-xs font-bold bg-gradient-to-r from-indigo-500 to-indigo-700 hover:bg-indigo-700 text-white rounded-lg shadow-2xs flex items-center gap-1.5 cursor-pointer shrink-0 transition-transform active:scale-95"
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  <span>Search</span>
-                </Button>
-
-                {(searchPi || searchPos) && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setSearchPi("");
-                      setSearchPos("");
-                    }}
-                    className="h-8 px-2.5 text-xs font-bold text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg gap-1 shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                    <span>Clear Search</span>
-                  </Button>
-                )}
-              </div>
+              {/* Row 2: Combined Search Bar */}
+              {renderCombinedSearchBar(true)}
             </div>
 
             {/* Customer-Wise Accordion Groups */}

@@ -44,7 +44,7 @@ import {
 import { toast } from "sonner";
 import { formatBatchNumber, formatPlatformDate, formatPlatformTime, getItemFinish, isDguStickerPairMatch, isDguGlass, isLaminatedGlass, isDlguGlass, isDispatchedItem } from "@/lib/utils";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
-import { cleanScannedBarcode } from "@/lib/barcode";
+import { cleanScannedBarcode, isItemMatchingCode } from "@/lib/barcode";
 import { exportStageWipToExcel } from "@/lib/excelExport";
 import { TableHorizontalScrollWrapper } from "./TableHorizontalScrollWrapper";
 
@@ -1042,12 +1042,13 @@ export const PairingBufferView: React.FC<PairingBufferViewProps> = ({
     // Check barcode or serial match against buffer items (strictly 1 sticker scan)
     const matchedItem = scanRow.bufferItems.find(
       (i) =>
-        i.barcode.toLowerCase() === val ||
-        i.serialNumber.toLowerCase() === val ||
-        scanRow.barcode.toLowerCase() === val
+        isItemMatchingCode(i, rawVal) ||
+        (i.barcode || "").toLowerCase() === val ||
+        (i.serialNumber || "").toLowerCase() === val ||
+        (scanRow.barcode || "").toLowerCase() === val
     );
 
-    if (matchedItem || val === scanRow.posNo.toLowerCase() || val === scanRow.piNumber.toLowerCase()) {
+    if (matchedItem || val === (scanRow.posNo || "").toLowerCase() || val === (scanRow.piNumber || "").toLowerCase()) {
       const serials = matchedItem ? [matchedItem.serialNumber] : [scanRow.bufferItems[0]?.serialNumber].filter(Boolean);
       setScanRow(null);
       setScanInput("");

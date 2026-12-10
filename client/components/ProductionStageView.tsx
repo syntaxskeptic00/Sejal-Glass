@@ -17,7 +17,6 @@ import { getDguEffectiveQtyAndSqm, formatBatchNumber, getDistinctPiDisplay, form
 import { formatSejalBarcode, isItemMatchingCode } from "@/lib/barcode";
 import { scannerAudio } from "@/lib/audioBeep";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
-import { CameraScannerModal } from "@/components/CameraScannerModal";
 import { useAuth } from "@/context/AuthContext";
 import {
   Trash2,
@@ -25,7 +24,6 @@ import {
   AlertOctagon,
   AlertCircle,
   RefreshCw,
-  Camera,
   RotateCcw,
   Search,
   Tag,
@@ -226,7 +224,6 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
   // Scan verification: row being scanned and verified at this stage
   const [scanRow, setScanRow] = useState<StageRowItem | null>(null);
   const [scanInput, setScanInput] = useState("");
-  const [stageCameraOpen, setStageCameraOpen] = useState(false);
   const scanInputRef = useRef<HTMLInputElement>(null);
   const isVerifyingScanRef = useRef<boolean>(false);
 
@@ -252,6 +249,44 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
       return "";
     }
   });
+
+  const [stageTablePage, setStageTablePage] = useState(1);
+  const [sheetGroupPage, setSheetGroupPage] = useState(1);
+  const STAGE_PAGE_SIZE = 50;
+  const SHEET_PAGE_SIZE = 25;
+
+  useEffect(() => {
+    setStageTablePage(1);
+    setSheetGroupPage(1);
+  }, [stage, searchTerm, externalSearchTerm]);
+
+  // O(1) partner lookup index for Finished stage to avoid O(N^2) items.find inside rows.map
+  const finishedPartnerIndex = useMemo(() => {
+    if (stage !== "Finished") return null;
+    const byDguPair = new Map<string, GlassItem[]>();
+    const byLamPair = new Map<string, GlassItem[]>();
+    const byPos = new Map<string, GlassItem[]>();
+    for (const it of items) {
+      const dp = (it as any).dguPairId;
+      if (dp) {
+        const arr = byDguPair.get(dp) || [];
+        arr.push(it);
+        byDguPair.set(dp, arr);
+      }
+      const lp = (it as any).lamPairId;
+      if (lp) {
+        const arr = byLamPair.get(lp) || [];
+        arr.push(it);
+        byLamPair.set(lp, arr);
+      }
+      if (it.posNo) {
+        const arr = byPos.get(it.posNo) || [];
+        arr.push(it);
+        byPos.set(it.posNo, arr);
+      }
+    }
+    return { byDguPair, byLamPair, byPos };
+  }, [stage, items]);
 
   const finishedPackingRack = useMemo(() => {
     const slot = rackSlot.trim();
@@ -4269,7 +4304,10 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                 </div>
               </div>
             ) : (
-              displayedSheetGroups.map((group, groupIndex) => {
+              <>
+              {displayedSheetGroups
+                .slice((sheetGroupPage - 1) * SHEET_PAGE_SIZE, sheetGroupPage * SHEET_PAGE_SIZE)
+                .map((group, groupIndex) => {
                 const isExpanded = isSingleSheet || !!expandedSheets[group.rackNo];
                 const allGroupRowIds = group.rows.map((r) => r.id);
                 const isGroupAllSelected = allGroupRowIds.every((id) => selectedRowIds.includes(id));
@@ -4608,7 +4646,40 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                     )}
                   </div>
                 );
-              })
+              })}
+              {displayedSheetGroups.length > SHEET_PAGE_SIZE && (
+                <div className="flex items-center justify-between px-4 py-2.5 bg-white/80 rounded-2xl border border-slate-200 text-xs text-slate-600 font-semibold">
+                  <span>
+                    Showing {(sheetGroupPage - 1) * SHEET_PAGE_SIZE + 1}–{Math.min(sheetGroupPage * SHEET_PAGE_SIZE, displayedSheetGroups.length)} of {displayedSheetGroups.length} sheets
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={sheetGroupPage <= 1}
+                      onClick={() => setSheetGroupPage((p) => Math.max(1, p - 1))}
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      Prev
+                    </Button>
+                    <span className="px-2 font-mono font-bold text-slate-700">
+                      {sheetGroupPage} / {Math.ceil(displayedSheetGroups.length / SHEET_PAGE_SIZE)}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={sheetGroupPage >= Math.ceil(displayedSheetGroups.length / SHEET_PAGE_SIZE)}
+                      onClick={() => setSheetGroupPage((p) => Math.min(Math.ceil(displayedSheetGroups.length / SHEET_PAGE_SIZE), p + 1))}
+                      className="h-7 px-2.5 text-xs"
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
+              </>
             )}
           </div>
         ) : (
@@ -4635,7 +4706,14 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                 }
               };
 
+              const totalRowsPages = Math.max(1, Math.ceil(rows.length / STAGE_PAGE_SIZE));
+              const safePage = Math.min(stageTablePage, totalRowsPages);
+              const paginatedRows = rows.length > STAGE_PAGE_SIZE
+                ? rows.slice((safePage - 1) * STAGE_PAGE_SIZE, safePage * STAGE_PAGE_SIZE)
+                : rows;
+
               return (
+                <>
                 <TableHorizontalScrollWrapper>
                   <table className="w-full text-left text-xs border-collapse">
                     <thead>
@@ -4695,19 +4773,26 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                           </td>
                         </tr>
                       ) : (
-                        rows.map((row) => {
+                        paginatedRows.map((row) => {
                           const isSelected = selectedRowIds.includes(row.id);
                           const item = row.item;
                           let partner = row.partnerItem;
                           if (!partner && stage === "Finished") {
+                            const dp = (item as any).dguPairId;
+                            const lp = (item as any).lamPairId;
+                            const candidates = [
+                              ...(dp ? finishedPartnerIndex?.byDguPair.get(dp) || [] : []),
+                              ...(lp ? finishedPartnerIndex?.byLamPair.get(lp) || [] : []),
+                              ...(item.posNo ? finishedPartnerIndex?.byPos.get(item.posNo) || [] : []),
+                            ];
                             partner =
-                              items.find(
+                              candidates.find(
                                 (other) =>
                                   other.id !== item.id &&
                                   other.serialNumber !== item.serialNumber &&
                                   (
-                                    ((item as any).dguPairId && (other as any).dguPairId === (item as any).dguPairId) ||
-                                    ((item as any).lamPairId && (other as any).lamPairId === (item as any).lamPairId) ||
+                                    (dp && (other as any).dguPairId === dp) ||
+                                    (lp && (other as any).lamPairId === lp) ||
                                     isDguStickerPairMatch(item, other) ||
                                     (
                                       (isLaminatedGlass(item) || item.glassCategory === "Lamination") &&
@@ -5308,6 +5393,39 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                   </tbody>
                   </table>
                 </TableHorizontalScrollWrapper>
+                {rows.length > STAGE_PAGE_SIZE && (
+                  <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50/80 border-t border-slate-100 text-xs text-slate-600 font-semibold">
+                    <span>
+                      Showing {(safePage - 1) * STAGE_PAGE_SIZE + 1}–{Math.min(safePage * STAGE_PAGE_SIZE, rows.length)} of {rows.length} rows
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={safePage <= 1}
+                        onClick={() => setStageTablePage(Math.max(1, safePage - 1))}
+                        className="h-7 px-2.5 text-xs"
+                      >
+                        Prev
+                      </Button>
+                      <span className="px-2 font-mono font-bold text-slate-700">
+                        {safePage} / {totalRowsPages}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={safePage >= totalRowsPages}
+                        onClick={() => setStageTablePage(Math.min(totalRowsPages, safePage + 1))}
+                        className="h-7 px-2.5 text-xs"
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                </>
               );
             };
 
@@ -5727,7 +5845,7 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
               </span>
             </div>
             <DialogDescription className="text-xs text-slate-500 mt-1">
-              Aim your barcode scanner gun at the glass sticker or use the camera / input below.
+              Aim your barcode scanner gun at the glass sticker or enter the code below.
             </DialogDescription>
           </DialogHeader>
 
@@ -5828,15 +5946,6 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                   />
                   <Button
                     type="button"
-                    onClick={() => setStageCameraOpen(true)}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 gap-1"
-                    title="Scan with phone/device camera"
-                  >
-                    <Camera className="w-4 h-4" />
-                    <span>Camera</span>
-                  </Button>
-                  <Button
-                    type="button"
                     onClick={() => handleScanVerify()}
                     className="bg-blue-600 hover:bg-blue-700 text-white font-bold px-4"
                   >
@@ -5891,21 +6000,6 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      {/* Camera Scanner for Stage Verification */}
-      {stageCameraOpen && (
-        <CameraScannerModal
-          open={stageCameraOpen}
-          onOpenChange={setStageCameraOpen}
-          onScan={(code) => {
-            setScanInput(code);
-            setTimeout(() => {
-              handleScanVerify(code);
-            }, 100);
-          }}
-          title={`Scan with Camera (${stage})`}
-        />
-      )}
     </div>
   );
 };

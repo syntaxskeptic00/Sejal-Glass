@@ -408,6 +408,9 @@ export default function Index() {
   const pendingFetchRef = useRef(false);
   const streamDebounceRef = useRef<NodeJS.Timeout | null>(null);
 
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+
   const fetchData = async (silent = false, options?: { skipNotifications?: boolean }) => {
     if (isFetchingRef.current) {
       pendingFetchRef.current = true;
@@ -416,8 +419,11 @@ export default function Index() {
     isFetchingRef.current = true;
     if (!silent) setLoading(true);
     try {
+      const dashUrl = activeTabRef.current === "dispatched-history"
+        ? "/api/production/dashboard"
+        : "/api/production/dashboard?excludeDispatched=1";
       const requests: Promise<Response>[] = [
-        fetch("/api/production/dashboard"),
+        fetch(dashUrl),
         fetch("/api/pi"),
       ];
       if (!options?.skipNotifications) {
@@ -661,6 +667,12 @@ export default function Index() {
       clearInterval(timer);
     };
   }, []);
+
+  useEffect(() => {
+    if (activeTab === "dispatched-history") {
+      fetchData(true, { skipNotifications: true });
+    }
+  }, [activeTab]);
 
   const openPIDetails = async (pi: PIMaster) => {
     try {
@@ -1193,7 +1205,23 @@ export default function Index() {
         isGlobalScanningRef.current = false;
       }
     },
-    [scanModalOpen, items, autoAdvanceMode, user, userRole, currentWorkstationStage, getAuthHeaders, handleOptimisticAdvance, fetchData]
+    [
+      activeTab,
+      stickerModalOpen,
+      scanModalOpen,
+      manualPIModalOpen,
+      piModalOpen,
+      uploadedPdfsModalOpen,
+      rejectReworkModalOpen,
+      items,
+      autoAdvanceMode,
+      user,
+      userRole,
+      currentWorkstationStage,
+      getAuthHeaders,
+      handleOptimisticAdvance,
+      fetchData,
+    ]
   );
 
   useBarcodeScanner({

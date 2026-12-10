@@ -122,25 +122,20 @@ export const PerformanceAnalyticsView: React.FC<{
     const fetchTargetLogs = async () => {
       setLoadingInspectLogs(true);
       try {
-        const res = await fetch("/api/reports?page=1" + String.fromCharCode(38) + "limit=250");
+        const params = new URLSearchParams({ historyOnly: "1", limit: "100" });
+        if (inspectTarget.type === "station") {
+          if (inspectTarget.stageCategory) params.set("stage", inspectTarget.stageCategory);
+        } else {
+          const opKeys = Array.from(
+            new Set([inspectTarget.name, inspectTarget.displayName, inspectTarget.username].filter(Boolean))
+          );
+          if (opKeys.length > 0) params.set("operator", opKeys.join(","));
+          if (inspectTarget.stageCategory) params.set("stage", inspectTarget.stageCategory);
+        }
+        const res = await fetch(`/api/reports?${params.toString()}`);
         if (res.ok && isMounted) {
           const json = await res.json();
-          const allLogs = json.history?.data || json.history || [];
-          const filtered = allLogs.filter((h: any) => {
-            if (inspectTarget.type === "station") {
-              return (h.stage || "").toLowerCase() === (inspectTarget.stageCategory || "").toLowerCase();
-            } else {
-              const logOp = (h.user || h.operator || "").toLowerCase();
-              const targetName = (inspectTarget.name || "").toLowerCase();
-              const targetDisplayName = (inspectTarget.displayName || "").toLowerCase();
-              const targetUsername = (inspectTarget.username || "").toLowerCase();
-              return (
-                logOp === targetName ||
-                logOp === targetDisplayName ||
-                (targetUsername && logOp === targetUsername)
-              );
-            }
-          });
+          const filtered = json.history?.data || json.history || [];
           setInspectLogs(filtered);
         }
       } catch (e) {
@@ -219,36 +214,15 @@ export const PerformanceAnalyticsView: React.FC<{
         }
       }
 
-      // Normalize metrics so Pcs (single) vs Units (assembled) are consistently displayed
+      // Normalize stage labels (server already returns Pcs for single stages and Units for assembled stages)
       if (json.stages) {
-        const dlguItemsCount = (allItems || []).filter(isDlguGlass).length;
-        const isMajorityDlgu = dlguItemsCount > 0 && dlguItemsCount >= ((allItems || []).length / 2);
-        const dguDivisor = isMajorityDlgu ? 3 : 2;
-
         json.stages = json.stages.map((s) => {
           const isSingle = ["Cutting", "Polishing", "Pairing"].includes(s.stage);
-          const unitLabel: "Pcs" | "Units" = isSingle ? "Pcs" : "Units";
-          let pendingCount = s.pendingCount;
-          let completedCount = s.completedCount;
-          if (trueFinishedUnits === 0 && s.stage === "Finished") {
-            completedCount = 0;
-          }
-          if (s.stage === "DGU" && completedCount > 50) {
-            completedCount = Math.floor(completedCount / dguDivisor);
-          }
-          if (s.stage === "DGU" && pendingCount > 50) {
-            pendingCount = Math.floor(pendingCount / dguDivisor);
-          }
-          // In Lamination, 2 panes = 1 unit
-          if (s.stage === "Lamination" && pendingCount > 40 && (!s.unitLabel || s.unitLabel === "Units")) {
-            pendingCount = Math.ceil(pendingCount / 2);
-          }
-          if (s.stage === "Finished" && completedCount > 16) {
-            completedCount = Math.ceil(completedCount / 2);
-          }
+          const unitLabel: "Pcs" | "Units" = s.unitLabel || (isSingle ? "Pcs" : "Units");
+          const completedCount =
+            trueFinishedUnits === 0 && s.stage === "Finished" ? 0 : s.completedCount;
           return {
             ...s,
-            pendingCount,
             completedCount,
             unitLabel,
           };
@@ -258,23 +232,12 @@ export const PerformanceAnalyticsView: React.FC<{
       if (json.bottlenecks) {
         json.bottlenecks = json.bottlenecks.map((b) => {
           const isSingle = ["Cutting", "Polishing", "Pairing"].includes(String(b.stage));
-          const unitLabel: "Pcs" | "Units" = isSingle ? "Pcs" : "Units";
-          let pendingUnits = b.pendingUnits;
-          let pendingSqm = b.pendingSqm;
-          if (b.stage === "Lamination" && pendingUnits > 40) {
-            pendingUnits = Math.ceil(pendingUnits / 2);
-            pendingSqm = parseFloat((pendingSqm / 2).toFixed(2));
-          }
-          let reason = b.bottleneckReason || "";
-          if (isSingle) {
-            reason = reason.replace(/\bunits\b/gi, "Pcs");
-          } else if (b.stage === "Lamination") {
-            reason = reason.replace(/\b96 units\b/gi, `${pendingUnits} Units`).replace(/\b96\b/g, String(pendingUnits));
-          }
+          const unitLabel: "Pcs" | "Units" = b.unitLabel || (isSingle ? "Pcs" : "Units");
+          const reason = isSingle
+            ? (b.bottleneckReason || "").replace(/\bunits\b/gi, "Pcs")
+            : (b.bottleneckReason || "");
           return {
             ...b,
-            pendingUnits,
-            pendingSqm,
             unitLabel,
             bottleneckReason: reason,
           };
@@ -290,47 +253,21 @@ export const PerformanceAnalyticsView: React.FC<{
         }
       }
 
-      // Normalize productTypeBreakdown: exclude Single Monolithic and calculate accurate units, completed, and remaining counts
+      // Filter out Single Monolithic from productTypeBreakdown (server already returns values in Units & Unit SQM)
       if (json.productTypeBreakdown) {
         json.productTypeBreakdown = json.productTypeBreakdown
           .filter(
             (p) => !p.type.toLowerCase().includes("monolithic") && !p.type.toLowerCase().includes("single")
           )
           .map((p) => {
-            let count = p.count;
-            let completedCount = trueFinishedUnits === 0 ? 0 : p.completedCount;
-            let pendingCount = p.pendingCount;
-            let sqm = p.sqm;
-
-            if (p.type === "DLGU Units" && count > 100) {
-              count = Math.floor(count / 3);
-              completedCount = trueFinishedUnits === 0 ? 0 : Math.floor(completedCount / 3);
-              pendingCount = Math.max(0, count - completedCount);
-              sqm = parseFloat((sqm / 3).toFixed(2));
-            } else if (p.type === "DGU / IGU Units" && count > 20) {
-              count = Math.ceil(count / 2);
-              completedCount = trueFinishedUnits === 0 ? 0 : Math.ceil(completedCount / 2);
-              pendingCount = Math.max(0, count - completedCount);
-              sqm = parseFloat((sqm / 2).toFixed(2));
-            } else if ((p.type === "Laminated Glass" || p.type.toLowerCase().includes("laminat")) && count > 100) {
-              count = Math.ceil(count / 2);
-              completedCount = trueFinishedUnits === 0 ? 0 : Math.ceil(completedCount / 2);
-              pendingCount = Math.max(0, count - completedCount);
-              sqm = parseFloat((sqm / 2).toFixed(2));
-            }
-
             if (trueFinishedUnits === 0) {
-              completedCount = 0;
-              pendingCount = count;
+              return {
+                ...p,
+                completedCount: 0,
+                pendingCount: p.count,
+              };
             }
-
-            return {
-              ...p,
-              count,
-              completedCount,
-              pendingCount,
-              sqm,
-            };
+            return p;
           });
       }
 
@@ -354,7 +291,7 @@ export const PerformanceAnalyticsView: React.FC<{
     if (!autoSync) return;
     const interval = setInterval(() => {
       fetchAnalytics(false);
-    }, 60000);
+    }, 10000);
     return () => clearInterval(interval);
   }, [autoSync]);
 
@@ -535,50 +472,17 @@ export const PerformanceAnalyticsView: React.FC<{
         rowUnitLabel = isSingle ? "Pcs" : "Units";
 
         const userAssigned = (op.assignedStages || matchedUser?.assignedStages || []).map((s: string) => s.toLowerCase());
-        const isAssigned = userAssigned.includes(fKey) || (fKey === "dispatched" && userAssigned.includes("finished"));
+        const isAssigned = !isAdmin && !isEngine && (userAssigned.includes(fKey) || (fKey === "dispatched" && userAssigned.includes("finished")));
 
-        // If the operator did not process pieces at this stage AND is not assigned to this stage, skip them
+        // If the user did not process pieces at this stage AND is not a floor operator assigned to this stage, skip them
         if (!isAssigned && (!sData || (sData.completedCount === 0 && sData.rejectCount === 0))) {
           return [];
         }
 
         if (sData) {
-          let c = sData.completedCount;
-          let s = sData.completedSqm;
-          let r = sData.rejectCount;
-
-          // Stage-based unit conversion:
-          // Single glass stages (Cutting, Polishing, Pairing) show in Pcs (individual pieces)
-          // Combined glass stages (DGU, Lamination, Dispatched) show in Units (assembled units)
-          if (!isSingle) {
-            const dlguCount = (allItems || []).filter(isDlguGlass).length;
-            const isDlgu = dlguCount > 0 && dlguCount >= ((allItems || []).length / 2);
-            if (normKey === "DGU" || normKey.toLowerCase().includes("dgu") || normKey.toLowerCase().includes("igu")) {
-              const divisor = isDlgu ? 3 : 2;
-              if (c > 50) {
-                c = Math.floor(c / divisor);
-                s = parseFloat((s / divisor).toFixed(2));
-                r = Math.ceil(r / divisor);
-              }
-            } else if (normKey === "Lamination") {
-              if (c > 50) {
-                c = Math.ceil(c / 2);
-                s = parseFloat((s / 2).toFixed(2));
-                r = Math.ceil(r / 2);
-              }
-            } else if (normKey === "Dispatched" || normKey === "Finished") {
-              const divisor = isDlgu ? 3 : 2;
-              if (c > 50) {
-                c = Math.floor(c / divisor);
-                s = parseFloat((s / divisor).toFixed(2));
-                r = Math.ceil(r / divisor);
-              }
-            }
-          }
-
-          comp = c;
-          sqm = s;
-          rej = r;
+          comp = sData.completedCount;
+          sqm = sData.completedSqm;
+          rej = sData.rejectCount;
           ops = comp + rej;
           quality = ops > 0 ? parseFloat(((comp / ops) * 100).toFixed(1)) : 100;
         } else {
@@ -1255,7 +1159,10 @@ export const PerformanceAnalyticsView: React.FC<{
               <button
                 key={stg.id}
                 type="button"
-                onClick={() => setLeaderboardStageFilter(stg.id)}
+                onClick={() => {
+                  setLeaderboardStageFilter(stg.id);
+                  fetchAnalytics(false);
+                }}
                 className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   isSelected
                     ? "bg-indigo-600 text-white shadow-xs"

@@ -13,6 +13,7 @@ import {
   isDlguGlass,
   isDguGlass,
   isLaminatedGlass,
+  isGlassTypeColour,
   isBatchUploadHistory,
 } from "../../shared/api";
 import {
@@ -64,30 +65,40 @@ function getDguEffectiveQtyAndSqm(item: GlassItem) {
   };
 }
 
-function computeUnits(list: GlassItem[]): number {
-  const isColour = (i: any) =>
-    (i.glassFinish || i.glassType || "").toLowerCase().includes("colour") ||
-    (i.glassDescription || "").toLowerCase().includes("colour");
-  const isLam = (i: any) =>
+function isColourItem(i: any): boolean {
+  if (!i) return false;
+  const typeStr = String(i.glassType || "").toLowerCase();
+  const hasColourKeyword = isGlassTypeColour(i.glassType, i.glassColor, i.category);
+  if (typeStr.includes("clear") && !hasColourKeyword) return false;
+  if (hasColourKeyword) return true;
+  if (i.colorOrClear === "Colour" || i.colorOrClear === "Color") return true;
+  if (i.colorOrClear === "Clear") return false;
+  const fallback = `${i.glassFinish || ""} ${i.glassDescription || ""}`.toLowerCase();
+  return fallback.includes("colour") && !fallback.includes("clear");
+}
+
+function isLamItem(i: any): boolean {
+  return (
     isLaminatedGlass(i) ||
     i.glassCategory === "Lamination" ||
-    (Array.isArray(i.processRoute) && i.processRoute.includes("Lamination"));
-  const isDlgu = (i: any) => isDlguGlass(i);
-  const isDgu = (i: any) => isDguGlass(i);
+    (Array.isArray(i.processRoute) && i.processRoute.includes("Lamination"))
+  );
+}
 
-  const dlguList = list.filter(isDlgu);
-  const pureDguList = list.filter((i) => isDgu(i) && !isDlgu(i));
-  const nonDguList = list.filter((i) => !isDgu(i) && !isDlgu(i));
+function computeUnits(list: GlassItem[]): number {
+  const dlguList = list.filter(isDlguGlass);
+  const pureDguList = list.filter((i) => isDguGlass(i) && !isDlguGlass(i));
+  const nonDguList = list.filter((i) => !isDguGlass(i) && !isDlguGlass(i));
 
-  const dlguColour = dlguList.filter(isColour).reduce((a, b) => a + (b.qty || 1), 0);
-  const dlguClear = dlguList.filter((i) => !isColour(i)).reduce((a, b) => a + (b.qty || 1), 0);
+  const dlguColour = dlguList.filter(isColourItem).reduce((a, b) => a + (b.qty || 1), 0);
+  const dlguClear = dlguList.filter((i) => !isColourItem(i)).reduce((a, b) => a + (b.qty || 1), 0);
   const dlguUnits =
     dlguColour > 0 && dlguClear > 0
       ? Math.min(dlguColour, Math.floor(dlguClear / 2))
       : Math.floor((dlguColour + dlguClear) / 3);
 
-  const finDguColourPanes = pureDguList.filter(isColour).reduce((a, b) => a + (b.qty || 1), 0);
-  const finDguClearPanes = pureDguList.filter((i) => !isColour(i)).reduce((a, b) => a + (b.qty || 1), 0);
+  const finDguColourPanes = pureDguList.filter(isColourItem).reduce((a, b) => a + (b.qty || 1), 0);
+  const finDguClearPanes = pureDguList.filter((i) => !isColourItem(i)).reduce((a, b) => a + (b.qty || 1), 0);
   const pureDguUnits =
     finDguColourPanes > 0 && finDguClearPanes > 0
       ? Math.min(finDguColourPanes, finDguClearPanes)
@@ -95,12 +106,32 @@ function computeUnits(list: GlassItem[]): number {
       ? finDguColourPanes
       : Math.ceil(pureDguList.reduce((a, b) => a + (b.qty || 1), 0) / 2);
 
-  const lamList = nonDguList.filter(isLam);
-  const monoList = nonDguList.filter((i) => !isLam(i));
+  const lamList = nonDguList.filter(isLamItem);
+  const monoList = nonDguList.filter((i) => !isLamItem(i));
   const lamUnits = Math.ceil(lamList.reduce((a, b) => a + (b.qty || 1), 0) / 2);
   const monoUnits = monoList.reduce((a, b) => a + (b.qty || 1), 0);
 
   return dlguUnits + pureDguUnits + lamUnits + monoUnits;
+}
+
+function computeUnitSqm(list: GlassItem[]): number {
+  const itemSqm = (i: GlassItem) =>
+    i.sqm || (i.width && i.height ? (i.width * (i.qty || 1) * i.height) / 1000000 : 0);
+
+  const dlguList = list.filter(isDlguGlass);
+  const pureDguList = list.filter((i) => isDguGlass(i) && !isDlguGlass(i));
+  const nonDguList = list.filter((i) => !isDguGlass(i) && !isDlguGlass(i));
+
+  const dlguColSqm = dlguList.filter(isColourItem).reduce((a, b) => a + itemSqm(b), 0);
+  const dlguSqm = dlguColSqm > 0 ? dlguColSqm : dlguList.reduce((a, b) => a + itemSqm(b), 0) / 3;
+  const pureDguSqm = pureDguList.reduce((a, b) => a + itemSqm(b), 0) / 2;
+
+  const lamList = nonDguList.filter(isLamItem);
+  const monoList = nonDguList.filter((i) => !isLamItem(i));
+  const lamSqm = lamList.reduce((a, b) => a + itemSqm(b), 0) / 2;
+  const monoSqm = monoList.reduce((a, b) => a + itemSqm(b), 0);
+
+  return parseFloat((dlguSqm + pureDguSqm + lamSqm + monoSqm).toFixed(2));
 }
 
 export function isItemInPackingStage(i: any): boolean {
@@ -322,10 +353,10 @@ export const handleGetPerformanceAnalytics: RequestHandler = (req, res) => {
           (i) => isItemCompleted(i)
         );
         const finishedUnits = computeUnits(finishedItemsList);
-        const finishedSqm = finishedItemsList.reduce((acc, item) => acc + (item.sqm || 0), 0);
+        const finishedSqm = computeUnitSqm(finishedItemsList);
         const utilization =
           totalGlassItems > 0
-            ? parseFloat(((finishedItemsList.length / totalGlassItems) * 100).toFixed(1))
+            ? parseFloat(((finishedItemsList.reduce((a, b) => a + (b.qty || 1), 0) / totalGlassItems) * 100).toFixed(1))
             : 0;
 
         const stageRejects = filteredRejects.filter((r) => r.stage === "Finished" || r.stage === "Dispatched").length;
@@ -337,7 +368,7 @@ export const handleGetPerformanceAnalytics: RequestHandler = (req, res) => {
           pendingCount: 0,
           pendingSqm: 0,
           completedCount: finishedUnits,
-          completedSqm: parseFloat(finishedSqm.toFixed(2)),
+          completedSqm: finishedSqm,
           throughputRate: finishedUnits,
           avgCycleTimeMinutes: 12,
           capacityUtilization: utilization,
@@ -348,39 +379,30 @@ export const handleGetPerformanceAnalytics: RequestHandler = (req, res) => {
       }
 
       const pending = filteredItems.filter(
-        (i) => i.currentStage === stage && i.status !== "Completed" && i.status !== "Rejected"
+        (i) =>
+          i.currentStage === stage &&
+          i.status !== "Completed" &&
+          i.status !== "Rejected" &&
+          !isItemInPackingStage(i) &&
+          !isItemCompleted(i)
       );
       const completedStageItems = filteredItems.filter((i) => i.completedStages?.includes(stage));
 
       const isSingleStage = stage === "Cutting" || stage === "Polishing" || stage === "Pairing";
       const unitLabel: "Pcs" | "Units" = isSingleStage ? "Pcs" : "Units";
 
-      const dlguItemsCount = filteredItems.filter(isDlguGlass).length;
-      const isMajorityDlgu = dlguItemsCount > 0 && dlguItemsCount >= (filteredItems.length / 2);
-
-      let pendingCount = pending.length;
-      let completedCount = completedStageItems.length;
-      let pendingSqm = pending.reduce((acc, item) => acc + (item.sqm || 0), 0);
-      let stageCompletedSqm = completedStageItems.reduce((acc, item) => acc + (item.sqm || 0), 0);
-
-      if (stage === "DGU") {
-        const divisor = isMajorityDlgu ? 3 : 2;
-        pendingCount = computeUnits(pending);
-        completedCount = computeUnits(completedStageItems);
-        pendingSqm = pendingSqm / divisor;
-        stageCompletedSqm = stageCompletedSqm / divisor;
-      } else if (stage === "Lamination") {
-        pendingCount = Math.ceil(pending.length / 2);
-        completedCount = Math.ceil(completedStageItems.length / 2);
-        pendingSqm = pendingSqm / 2;
-        stageCompletedSqm = stageCompletedSqm / 2;
-      } else if (stage === "Dispatched") {
-        pendingCount = computeUnits(pending);
-        completedCount = computeUnits(completedStageItems);
-        const divisor = isMajorityDlgu ? 3 : 2;
-        pendingSqm = pendingSqm / divisor;
-        stageCompletedSqm = stageCompletedSqm / divisor;
-      }
+      const pendingCount = isSingleStage
+        ? pending.reduce((acc, item) => acc + (item.qty || 1), 0)
+        : computeUnits(pending);
+      const completedCount = isSingleStage
+        ? completedStageItems.reduce((acc, item) => acc + (item.qty || 1), 0)
+        : computeUnits(completedStageItems);
+      const pendingSqm = isSingleStage
+        ? pending.reduce((acc, item) => acc + (item.sqm || 0), 0)
+        : computeUnitSqm(pending);
+      const stageCompletedSqm = isSingleStage
+        ? completedStageItems.reduce((acc, item) => acc + (item.sqm || 0), 0)
+        : computeUnitSqm(completedStageItems);
 
       const totalStageUnits = pendingCount + completedCount;
       const utilization =
@@ -411,18 +433,21 @@ export const handleGetPerformanceAnalytics: RequestHandler = (req, res) => {
 
     const bottlenecks: BottleneckInfo[] = ALL_STAGES.filter((s) => s !== "Finished").map((stg) => {
       const pendingInStage = filteredItems.filter(
-        (i) => i.currentStage === stg && i.status !== "Completed" && i.status !== "Rejected"
+        (i) =>
+          i.currentStage === stg &&
+          i.status !== "Completed" &&
+          i.status !== "Rejected" &&
+          !isItemInPackingStage(i) &&
+          !isItemCompleted(i)
       );
       const isSingleStage = stg === "Cutting" || stg === "Polishing" || stg === "Pairing";
       const unitLabel: "Pcs" | "Units" = isSingleStage ? "Pcs" : "Units";
-      const isPairedStage = stg === "DGU" || stg === "Lamination";
-      const pendingUnits = isPairedStage ? Math.ceil(pendingInStage.length / 2) : pendingInStage.length;
-      const pendingSqm = parseFloat(
-        (isPairedStage
-          ? pendingInStage.reduce((acc, i) => acc + (i.sqm || 0), 0) / 2
-          : pendingInStage.reduce((acc, i) => acc + (i.sqm || 0), 0)
-        ).toFixed(2)
-      );
+      const pendingUnits = isSingleStage
+        ? pendingInStage.reduce((acc, i) => acc + (i.qty || 1), 0)
+        : computeUnits(pendingInStage);
+      const pendingSqm = isSingleStage
+        ? parseFloat(pendingInStage.reduce((acc, i) => acc + (i.sqm || 0), 0).toFixed(2))
+        : computeUnitSqm(pendingInStage);
 
       let riskLevel: "Low" | "Medium" | "High" = "Low";
       let avgWaitHours = 1.2;
@@ -580,12 +605,24 @@ export const handleGetPerformanceAnalytics: RequestHandler = (req, res) => {
       }
     });
 
+    const seenDispatchKeysByOp = new Map<string, Set<string>>();
+
     filteredHistory.forEach((h) => {
       const rawOp = h.user || h.operator || "Production Line";
       const matchedUser = userLookup.get(rawOp.toLowerCase());
       const rawStage = String(h.stage || "General");
-      // Normalize stage name if needed
-      const stg = rawStage === "Finished" ? "Dispatched" : rawStage;
+      const rawAction = String(h.action || "");
+      const rawNewStatus = String((h as any).newStatus || "");
+
+      // Only attribute genuine Dispatch events (not intermediate Packing/Finished warehouse moves) to Dispatched
+      let stg = rawStage;
+      if (rawStage === "Finished") {
+        if (rawAction === "Dispatched" || rawNewStatus === "Dispatched") {
+          stg = "Dispatched";
+        } else {
+          return;
+        }
+      }
 
       // Handle unmapped generic "Operator" records: attribute pairing to Auto-Pairing Engine, ignore non-user placeholders
       if (!matchedUser && rawOp.toLowerCase() === "operator") {
@@ -620,6 +657,18 @@ export const handleGetPerformanceAnalytics: RequestHandler = (req, res) => {
       const resolvedName = matchedUser?.name || rawOp;
       const resolvedUsername = matchedUser?.username;
       const opKey = resolvedName;
+
+      // Deduplicate Dispatched items per operator so re-dispatches aren't double-counted
+      if (stg === "Dispatched") {
+        const dispatchKey = String((h as any).itemId || h.serialNumber || h.barcode || h.id);
+        let seen = seenDispatchKeysByOp.get(opKey);
+        if (!seen) {
+          seen = new Set<string>();
+          seenDispatchKeysByOp.set(opKey, seen);
+        }
+        if (seen.has(dispatchKey)) return;
+        seen.add(dispatchKey);
+      }
 
       if (!opMap[opKey]) {
         opMap[opKey] = {
@@ -756,35 +805,66 @@ export const handleGetPerformanceAnalytics: RequestHandler = (req, res) => {
       .filter((op) => op.operator.toLowerCase() !== "operator" && op.operator.toLowerCase() !== "production line")
       .sort((a, b) => b.completedCount - a.completedCount || a.operator.localeCompare(b.operator));
 
-    // 10. Daily / Timeline Production Trends
+    // 10. Daily / Timeline Production Trends (actual completed units & unit SQM, not raw stage scan count)
     const daysToShow = range === "today" ? 1 : range === "7days" ? 7 : range === "30days" ? 30 : 14;
-    const trendMap: Record<string, { items: number; sqm: number }> = {};
+    const trendItemsMap: Record<string, GlassItem[]> = {};
 
     for (let i = daysToShow - 1; i >= 0; i--) {
       const d = new Date();
       d.setDate(d.getDate() - i);
       const dateKey = d.toISOString().split("T")[0];
-      trendMap[dateKey] = { items: 0, sqm: 0 };
+      trendItemsMap[dateKey] = [];
     }
 
+    const completionDateByKey = new Map<string, string>();
+    const operatorMatchedKeys = new Set<string>();
     filteredHistory.forEach((h) => {
-      const dateKey = h.timestamp ? h.timestamp.split("T")[0] : new Date().toISOString().split("T")[0];
-      if (!trendMap[dateKey]) {
-        trendMap[dateKey] = { items: 0, sqm: 0 };
-      }
-      trendMap[dateKey].items += 1;
-
-      const item = glassItemsDatabase.find((g) => g.serialNumber === h.serialNumber || g.barcode === h.barcode);
-      if (item) {
-        trendMap[dateKey].sqm += item.sqm || 0;
+      if (h.serialNumber) operatorMatchedKeys.add(h.serialNumber);
+      if (h.barcode) operatorMatchedKeys.add(h.barcode);
+      if (h.stage === "Finished" || h.stage === "Dispatched") {
+        const ts = h.timestamp ? new Date(h.timestamp) : null;
+        if (ts && !isNaN(ts.getTime())) {
+          const dk = ts.toISOString().split("T")[0];
+          if (h.serialNumber) completionDateByKey.set(h.serialNumber, dk);
+          if (h.barcode) completionDateByKey.set(h.barcode, dk);
+        }
       }
     });
 
-    const dailyTrends: ProductionTrendPoint[] = Object.entries(trendMap).map(([date, data]) => ({
-      date,
-      itemsCompleted: data.items,
-      sqmCompleted: parseFloat(data.sqm.toFixed(2)),
-    }));
+    completedItems.forEach((item) => {
+      if (
+        operatorFilter !== "all" &&
+        !operatorMatchedKeys.has(item.serialNumber) &&
+        !operatorMatchedKeys.has(item.barcode)
+      ) {
+        return;
+      }
+
+      const rawTs = item.dispatchedAt || item.updatedAt || item.createdAt;
+      const parsedTs = rawTs ? new Date(rawTs) : null;
+      const fallbackDateKey =
+        parsedTs && !isNaN(parsedTs.getTime())
+          ? parsedTs.toISOString().split("T")[0]
+          : new Date().toISOString().split("T")[0];
+      const dateKey =
+        completionDateByKey.get(item.serialNumber) ||
+        completionDateByKey.get(item.barcode) ||
+        fallbackDateKey;
+
+      if (!trendItemsMap[dateKey]) {
+        if (range !== "all") return;
+        trendItemsMap[dateKey] = [];
+      }
+      trendItemsMap[dateKey].push(item);
+    });
+
+    const dailyTrends: ProductionTrendPoint[] = Object.entries(trendItemsMap)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, dayItems]) => ({
+        date,
+        itemsCompleted: computeUnits(dayItems),
+        sqmCompleted: computeUnitSqm(dayItems),
+      }));
 
     // 11. PI / Batch Fulfillment Analytics
     const piFulfillment: PIFulfillmentAnalytics[] = piDatabase.map((pi) => {

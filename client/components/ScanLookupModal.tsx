@@ -13,14 +13,12 @@ import {
   Volume2,
   VolumeX,
   Zap,
-  Camera,
 } from "lucide-react";
 import { GlassItem, PIMaster, ProductionHistory } from "@shared/api";
 import { generateQRCodeSVG, cleanScannedBarcode } from "@/lib/barcode";
 import { getDguEffectiveQtyAndSqm, getDistinctPiDisplay, formatBatchNumber } from "@/lib/utils";
 import { scannerAudio } from "@/lib/audioBeep";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
-import { CameraScannerModal } from "@/components/CameraScannerModal";
 import { useAuth } from "@/context/AuthContext";
 import { toast } from "sonner";
 
@@ -50,7 +48,6 @@ export const ScanLookupModal: React.FC<ScanLookupModalProps> = ({
   const { getAuthHeaders } = useAuth();
   const [searchInput, setSearchInput] = useState(initialCode);
   const [loading, setLoading] = useState(false);
-  const [cameraModalOpen, setCameraModalOpen] = useState(false);
   const [scannedResult, setScannedResult] = useState<{
     item: GlassItem;
     pi: PIMaster;
@@ -170,15 +167,6 @@ export const ScanLookupModal: React.FC<ScanLookupModalProps> = ({
                 className="pl-10 bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400 font-mono text-sm h-11 rounded-xl"
               />
             </div>
-            <Button
-              type="button"
-              onClick={() => setCameraModalOpen(true)}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold h-11 px-4 rounded-xl flex items-center gap-1.5 shadow-xs cursor-pointer"
-              title="Open Phone Camera / Webcam Scanner"
-            >
-              <Camera className="w-4 h-4" />
-              <span className="hidden sm:inline">Camera Scan</span>
-            </Button>
             <Button
               disabled={loading}
               onClick={() => handleSearch()}
@@ -425,19 +413,6 @@ export const ScanLookupModal: React.FC<ScanLookupModalProps> = ({
           )}
         </div>
       </DialogContent>
-
-      {/* Live Phone Camera Scanner Modal */}
-      {cameraModalOpen && (
-        <CameraScannerModal
-          open={cameraModalOpen}
-          onOpenChange={setCameraModalOpen}
-          onScan={(code) => {
-            setSearchInput(code);
-            handleSearch(code);
-          }}
-          title="Phone Camera Barcode & QR Scanner"
-        />
-      )}
     </Dialog>
   );
 };

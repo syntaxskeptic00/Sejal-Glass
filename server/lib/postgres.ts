@@ -429,6 +429,17 @@ export async function loadProductionFromPostgres(): Promise<ProductionStatePaylo
   }
 }
 
+const PG_UPSERT_CHUNK_SIZE = 500;
+
+async function runChunkedUpsert<T>(
+  rows: T[],
+  executor: (chunk: T[]) => Promise<void>
+): Promise<void> {
+  for (let i = 0; i < rows.length; i += PG_UPSERT_CHUNK_SIZE) {
+    await executor(rows.slice(i, i + PG_UPSERT_CHUNK_SIZE));
+  }
+}
+
 export function saveProductionToPostgres(state: ProductionStatePayload): Promise<boolean> {
   if (isNonRuntimeEnvironment()) return Promise.resolve(false);
 
@@ -446,6 +457,11 @@ export function saveProductionToPostgres(state: ProductionStatePayload): Promise
       state.notificationsDatabase.length === 0;
 
     if (!productionLoadedFromDb && incomingEmpty) {
+      return;
+    }
+
+    if (incomingEmpty && (tableSnapshots.pis.size > 0 || tableSnapshots.glass_items.size > 0)) {
+      logger.warn("[PostgreSQL] Refusing to persist empty state over populated tables without explicit purge flag");
       return;
     }
 
@@ -530,24 +546,26 @@ export function saveProductionToPostgres(state: ProductionStatePayload): Promise
           sort_order: sortOrder,
           data: item,
         }));
-        await client.query(
-          `INSERT INTO glass_items (id, pi_id, pi_number, serial_number, barcode, current_stage, status, is_dispatched, updated_at, sort_order, data)
-           SELECT id, pi_id, pi_number, serial_number, barcode, current_stage, status, is_dispatched, updated_at, sort_order, data
-           FROM jsonb_to_recordset($1::jsonb) AS x(
-             id TEXT, pi_id TEXT, pi_number TEXT, serial_number TEXT, barcode TEXT, current_stage TEXT, status TEXT, is_dispatched BOOLEAN, updated_at TEXT, sort_order INTEGER, data JSONB
-           )
-           ON CONFLICT (id) DO UPDATE SET
-             pi_id = EXCLUDED.pi_id,
-             pi_number = EXCLUDED.pi_number,
-             serial_number = EXCLUDED.serial_number,
-             barcode = EXCLUDED.barcode,
-             current_stage = EXCLUDED.current_stage,
-             status = EXCLUDED.status,
-             is_dispatched = EXCLUDED.is_dispatched,
-             updated_at = EXCLUDED.updated_at,
-             sort_order = EXCLUDED.sort_order,
-             data = EXCLUDED.data`,
-          [JSON.stringify(rows)]
+        await runChunkedUpsert(rows, (chunk) =>
+          client.query(
+            `INSERT INTO glass_items (id, pi_id, pi_number, serial_number, barcode, current_stage, status, is_dispatched, updated_at, sort_order, data)
+             SELECT id, pi_id, pi_number, serial_number, barcode, current_stage, status, is_dispatched, updated_at, sort_order, data
+             FROM jsonb_to_recordset($1::jsonb) AS x(
+               id TEXT, pi_id TEXT, pi_number TEXT, serial_number TEXT, barcode TEXT, current_stage TEXT, status TEXT, is_dispatched BOOLEAN, updated_at TEXT, sort_order INTEGER, data JSONB
+             )
+             ON CONFLICT (id) DO UPDATE SET
+               pi_id = EXCLUDED.pi_id,
+               pi_number = EXCLUDED.pi_number,
+               serial_number = EXCLUDED.serial_number,
+               barcode = EXCLUDED.barcode,
+               current_stage = EXCLUDED.current_stage,
+               status = EXCLUDED.status,
+               is_dispatched = EXCLUDED.is_dispatched,
+               updated_at = EXCLUDED.updated_at,
+               sort_order = EXCLUDED.sort_order,
+               data = EXCLUDED.data`,
+            [JSON.stringify(chunk)]
+          ).then(() => {})
         );
       }
 
@@ -565,21 +583,23 @@ export function saveProductionToPostgres(state: ProductionStatePayload): Promise
           sort_order: sortOrder,
           data: item,
         }));
-        await client.query(
-          `INSERT INTO production_history (id, serial_number, barcode, pi_number, stage, ts, sort_order, data)
-           SELECT id, serial_number, barcode, pi_number, stage, ts, sort_order, data
-           FROM jsonb_to_recordset($1::jsonb) AS x(
-             id TEXT, serial_number TEXT, barcode TEXT, pi_number TEXT, stage TEXT, ts TEXT, sort_order INTEGER, data JSONB
-           )
-           ON CONFLICT (id) DO UPDATE SET
-             serial_number = EXCLUDED.serial_number,
-             barcode = EXCLUDED.barcode,
-             pi_number = EXCLUDED.pi_number,
-             stage = EXCLUDED.stage,
-             ts = EXCLUDED.ts,
-             sort_order = EXCLUDED.sort_order,
-             data = EXCLUDED.data`,
-          [JSON.stringify(rows)]
+        await runChunkedUpsert(rows, (chunk) =>
+          client.query(
+            `INSERT INTO production_history (id, serial_number, barcode, pi_number, stage, ts, sort_order, data)
+             SELECT id, serial_number, barcode, pi_number, stage, ts, sort_order, data
+             FROM jsonb_to_recordset($1::jsonb) AS x(
+               id TEXT, serial_number TEXT, barcode TEXT, pi_number TEXT, stage TEXT, ts TEXT, sort_order INTEGER, data JSONB
+             )
+             ON CONFLICT (id) DO UPDATE SET
+               serial_number = EXCLUDED.serial_number,
+               barcode = EXCLUDED.barcode,
+               pi_number = EXCLUDED.pi_number,
+               stage = EXCLUDED.stage,
+               ts = EXCLUDED.ts,
+               sort_order = EXCLUDED.sort_order,
+               data = EXCLUDED.data`,
+            [JSON.stringify(chunk)]
+          ).then(() => {})
         );
       }
 
