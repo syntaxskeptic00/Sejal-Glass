@@ -597,6 +597,39 @@ describe("Generic Sticker & A1.pdf Barcode Scanning Support", () => {
       expect(res.item.serialNumber).toBe("S020");
     });
   });
+
+  describe("Universal Symbology & Payload Normalization", () => {
+    it("strips control characters (STX/ETX) before AIM symbology prefixes", () => {
+      expect(cleanScannedBarcode("\x02]C11012627017660033\x03")).toBe("1012627017660033");
+      expect(cleanScannedBarcode("\x02]I001012627017660033\r\n")).toBe("01012627017660033");
+      expect(cleanScannedBarcode("]Q1QR-1012627017660033")).toBe("1012627017660033");
+    });
+
+    it("extracts barcode or serialNumber from JSON and URL QR payloads", () => {
+      expect(cleanScannedBarcode('{"barcode":"1012627017660033"}')).toBe("1012627017660033");
+      expect(cleanScannedBarcode('{"serialNumber":"S001"}')).toBe("S001");
+      expect(cleanScannedBarcode("https://sejal.app/scan?code=1012627017660033")).toBe("1012627017660033");
+      expect(cleanScannedBarcode("https://sejal.app/item/1012627017660033")).toBe("1012627017660033");
+    });
+
+    it("matches ITF zero-padded odd-length barcodes to stored unpadded barcodes", () => {
+      const oddBarcodeItem = {
+        id: "item-odd-1",
+        serialNumber: "S099",
+        barcode: "10126270134900021", // 17 digits (odd length)
+        posNo: "9",
+        currentStage: "Cutting",
+        processRoute: ["Cutting", "Finished"],
+        completedStages: [],
+        status: "Pending",
+      };
+
+      // generateITFBarcodeSVG prepends "0" for odd-length digits -> "010126270134900021"
+      const res = evaluateScanStatus([oddBarcodeItem], "010126270134900021", "Cutting");
+      expect(res.status).toBe("can_advance");
+      expect(res.item.serialNumber).toBe("S099");
+    });
+  });
 });
 
 

@@ -420,13 +420,49 @@ export const formatSejalBarcode = formatGenericBarcode;
 
 export function cleanScannedBarcode(rawCode: string): string {
   if (!rawCode) return "";
-  return String(rawCode)
-    .trim()
-    .replace(/^\][a-zA-Z0-9]{2}/, "") // Strip AIM symbology prefix (e.g. ]C1 for Code 128, ]Q1 for QR)
+  // Strip non-printable control characters (STX, ETX, CR, LF, GS, etc.) first so AIM prefixes at index 0 match
+  let cleaned = String(rawCode)
+    .replace(/[\x00-\x1F\x7F]/g, "")
+    .trim();
+
+  // Extract payload from JSON QR codes (e.g. {"barcode":"..."} or {"serialNumber":"..."})
+  if (cleaned.startsWith("{") && cleaned.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(cleaned);
+      const extracted = parsed?.barcode ?? parsed?.serialNumber ?? parsed?.qrId ?? parsed?.code ?? parsed?.id;
+      if (typeof extracted === "string" || typeof extracted === "number") {
+        cleaned = String(extracted).trim();
+      }
+    } catch {
+      // Not valid JSON; keep as-is
+    }
+  } else if (/^https?:\/\//i.test(cleaned)) {
+    // Extract identifier from URL QR codes (query param or trailing path segment)
+    try {
+      const url = new URL(cleaned);
+      const param =
+        url.searchParams.get("barcode") ||
+        url.searchParams.get("code") ||
+        url.searchParams.get("serial") ||
+        url.searchParams.get("serialNumber") ||
+        url.searchParams.get("qr") ||
+        url.searchParams.get("id");
+      if (param) {
+        cleaned = param.trim();
+      } else {
+        const segments = url.pathname.split("/").filter(Boolean);
+        if (segments.length > 0) cleaned = segments[segments.length - 1].trim();
+      }
+    } catch {
+      // Invalid URL; keep as-is
+    }
+  }
+
+  return cleaned
+    .replace(/^\][a-zA-Z0-9]{2}/, "") // Strip AIM symbology prefix (e.g. ]C1 for Code 128, ]I0 for ITF, ]Q1 for QR)
     .replace(/^QR[-_:]?/i, "")        // Strip QR- prefix
     .replace(/^BAR[-_:]?/i, "")       // Strip BAR- prefix
     .replace(/^#/, "")                // Strip leading #
-    .replace(/[\x00-\x1F\x7F]/g, "")  // Strip non-printable control characters (STX, ETX, CR, LF, etc.)
     .trim();
 }
 
@@ -465,7 +501,14 @@ export function isDirectIdentifierMatch(item: any, rawCode: string): boolean {
     const b = cleanScannedBarcode(String(item.barcode)).toLowerCase();
     if (b === cleanLower) return true;
     const bDigits = b.replace(/\D/g, "");
-    if ((isPureNumeric || digitsOnly.length >= 10) && digitsOnly.length >= 6 && bDigits === digitsOnly) {
+    const bNorm = bDigits.replace(/^0+/, "");
+    const dNorm = digitsOnly.replace(/^0+/, "");
+    if (
+      (isPureNumeric || digitsOnly.length >= 10) &&
+      digitsOnly.length >= 6 &&
+      bDigits.length >= 6 &&
+      (bDigits === digitsOnly || (bNorm !== "" && bNorm === dNorm))
+    ) {
       return true;
     }
   }

@@ -6,7 +6,7 @@ export interface UseBarcodeScannerOptions {
   onScan: (barcode: string) => void;
   /** Minimum length of barcode (default: 3) */
   minLen?: number;
-  /** Maximum inter-character arrival time in milliseconds for hardware scanner detection (default: 150ms) */
+  /** Maximum inter-character arrival time in milliseconds for hardware scanner detection (default: 200ms) */
   maxIntervalMs?: number;
   /** Cooldown time in ms between duplicate scans of the exact same barcode (default: 1800ms) */
   duplicateCooldownMs?: number;
@@ -44,8 +44,6 @@ let burstFlushTimer: ReturnType<typeof setTimeout> | null = null;
 let globalLastScannedBarcode = "";
 let globalLastScanEpoch = 0;
 let isGlobalListenerAttached = false;
-let focusedInputElement: (HTMLInputElement | HTMLTextAreaElement) | null = null;
-let valueBeforeBurst = "";
 
 function dispatchCandidate(
   candidate: string,
@@ -90,8 +88,6 @@ function clearScanBuffers() {
   globalBuffer = "";
   isScannerBurst = false;
   charCountBurst = 0;
-  focusedInputElement = null;
-  valueBeforeBurst = "";
 }
 
 function handleGlobalKeyDown(e: KeyboardEvent) {
@@ -141,18 +137,16 @@ function handleGlobalKeyDown(e: KeyboardEvent) {
     return;
   }
 
-  // Detect hardware scanner typing speed (hardware scanners transmit at 5-120ms per character)
+  // Detect hardware scanner typing speed (hardware scanners transmit at 5-150ms per character)
   const maxInterval = registeredScanners.length > 0
     ? Math.max(...registeredScanners.map((s) => s.maxIntervalMs))
-    : 150;
+    : 200;
 
   if (elapsed > maxInterval) {
     // Gap too long: human typing or first character of a scanner burst
     globalBuffer = e.key;
     isScannerBurst = false;
     charCountBurst = 1;
-    focusedInputElement = null;
-    valueBeforeBurst = "";
   } else {
     // Fast burst typical of hardware barcode scanners
     globalBuffer += e.key;
@@ -201,7 +195,7 @@ export function simulateBarcodeScan(rawCode: string): boolean {
 export function useBarcodeScanner({
   onScan,
   minLen = 3,
-  maxIntervalMs = 150,
+  maxIntervalMs = 200,
   duplicateCooldownMs = 400,
   enabled = true,
   ignoreWhenInputFocused = true,
