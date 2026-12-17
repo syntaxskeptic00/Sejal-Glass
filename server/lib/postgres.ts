@@ -8,6 +8,7 @@ let isInitialized = false;
 let isConnected = false;
 let initPromise: Promise<Pool | null> | null = null;
 let writeQueue: Promise<void> = Promise.resolve();
+let usersWriteQueue: Promise<void> = Promise.resolve();
 
 export interface ProductionStatePayload {
   piDatabase: any[];
@@ -332,7 +333,7 @@ export function computeTableDiff<T extends { id?: string }>(
     nextMin -= count;
   }
 
-  const upserts: Array<{ item: T; json: string; sortOrder: number }> = [];
+  const upsertsById = new Map<string, { item: T; json: string; sortOrder: number }>();
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const id = item?.id;
@@ -342,13 +343,21 @@ export function computeTableDiff<T extends { id?: string }>(
     const existing = snapshot.get(id);
     if (existing) {
       if (existing.json !== json) {
-        upserts.push({ item, json, sortOrder: existing.sortOrder });
+        upsertsById.set(id, { item, json, sortOrder: existing.sortOrder });
+      } else {
+        upsertsById.delete(id);
       }
     } else {
-      const sortOrder = assignedOrder.has(i) ? assignedOrder.get(i)! : ++nextMax;
-      upserts.push({ item, json, sortOrder });
+      const prevUpsert = upsertsById.get(id);
+      const sortOrder = prevUpsert
+        ? prevUpsert.sortOrder
+        : assignedOrder.has(i)
+          ? assignedOrder.get(i)!
+          : ++nextMax;
+      upsertsById.set(id, { item, json, sortOrder });
     }
   }
+  const upserts = Array.from(upsertsById.values());
 
   const deletedIds: string[] = [];
   for (const id of snapshot.keys()) {
@@ -443,7 +452,7 @@ async function runChunkedUpsert<T>(
 export function saveProductionToPostgres(state: ProductionStatePayload): Promise<boolean> {
   if (isNonRuntimeEnvironment()) return Promise.resolve(false);
 
-  const task = writeQueue.then(async () => {
+  const task = usersWriteQueue.then(async () => {
     const pgPool = await getPostgresPool();
     if (!pgPool) return;
 
@@ -718,7 +727,7 @@ export function saveProductionToPostgres(state: ProductionStatePayload): Promise
     }
   });
 
-  writeQueue = task.catch(() => {});
+  usersWriteQueue = task.catch(() => {});
   return task.then(() => true).catch(() => false);
 }
 
@@ -771,7 +780,7 @@ export function saveUsersToPostgres(
 ): Promise<boolean> {
   if (isNonRuntimeEnvironment()) return Promise.resolve(false);
 
-  const task = writeQueue.then(async () => {
+  const task = usersWriteQueue.then(async () => {
     const pgPool = await getPostgresPool();
     if (!pgPool) return;
     if (!usersLoadedFromDb && users.length === 0) return;
@@ -862,6 +871,6 @@ export function saveUsersToPostgres(
     }
   });
 
-  writeQueue = task.catch(() => {});
+  usersWriteQueue = task.catch(() => {});
   return task.then(() => true).catch(() => false);
 }

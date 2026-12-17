@@ -22,6 +22,7 @@ import {
   productionHistoryDatabase,
   rejectDatabase,
   reworkDatabase,
+  getDataVersion,
 } from "./pi";
 import { logger } from "../lib/logger";
 import { getAllUserRecords } from "../lib/users";
@@ -159,6 +160,7 @@ export function isItemCompleted(item: any): boolean {
 }
 
 const ALL_STAGES: ProductionStage[] = ["Cutting", "Polishing", "Pairing", "DGU", "Lamination", "Finished"];
+const analyticsCache = new Map<string, PerformanceAnalyticsData>();
 
 export const handleGetPerformanceAnalytics: RequestHandler = (req, res) => {
   try {
@@ -169,6 +171,20 @@ export const handleGetPerformanceAnalytics: RequestHandler = (req, res) => {
     const stageFilter = (req.query.stage as string || "all").toLowerCase().trim();
     const operatorFilter = (req.query.operator as string || "all").toLowerCase().trim();
     const statusFilter = (req.query.status as string || "all").toLowerCase().trim();
+
+    const cacheKey = `${getDataVersion()}:${glassItemsDatabase.length}:${productionHistoryDatabase.length}:${rejectDatabase.length}:${reworkDatabase.length}:${piDatabase.length}:${range}:${projectFilter}:${batchFilter}:${productTypeFilter}:${stageFilter}:${operatorFilter}:${statusFilter}`;
+    const cached = analyticsCache.get(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+
+    const piById = new Map<string, (typeof piDatabase)[number]>();
+    const piByNumber = new Map<string, (typeof piDatabase)[number]>();
+    for (const p of piDatabase) {
+      if (p.id) piById.set(p.id, p);
+      if (p.piNumber) piByNumber.set(p.piNumber, p);
+    }
 
     const now = new Date();
 
@@ -197,7 +213,7 @@ export const handleGetPerformanceAnalytics: RequestHandler = (req, res) => {
 
       // Project filter
       if (projectFilter) {
-        const pi = piDatabase.find((p) => p.id === item.piId || p.piNumber === item.piNumber);
+        const pi = (item.piId ? piById.get(item.piId) : undefined) || (item.piNumber ? piByNumber.get(item.piNumber) : undefined);
         const custName = (pi?.customerName || "").toLowerCase();
         const projName = (pi?.projectName || "").toLowerCase();
         if (!custName.includes(projectFilter) && !projName.includes(projectFilter)) return false;
@@ -732,10 +748,11 @@ export const handleGetPerformanceAnalytics: RequestHandler = (req, res) => {
       opMap[opKey].stageBreakdown[stg].rejectCount += 1;
     });
 
+    const dlguItemsCount = filteredItems.filter(isDlguGlass).length;
+    const isMajorityDlgu = dlguItemsCount > 0 && dlguItemsCount >= (filteredItems.length / 2);
+
     const operatorList: OperatorAnalytics[] = Object.entries(opMap)
       .map(([operator, data]) => {
-        const dlguItemsCount = filteredItems.filter(isDlguGlass).length;
-        const isMajorityDlgu = dlguItemsCount > 0 && dlguItemsCount >= (filteredItems.length / 2);
 
         // Calculate quality rate and stage-appropriate unit/piece counts for each stage in the breakdown
         // Single glass stages (Cutting, Polishing, Pairing): Pcs
@@ -866,9 +883,33 @@ export const handleGetPerformanceAnalytics: RequestHandler = (req, res) => {
         sqmCompleted: computeUnitSqm(dayItems),
       }));
 
-    // 11. PI / Batch Fulfillment Analytics
+    // 11. PI / Batch Fulfillment Analytics (O(P + N) via pre-indexed map)
+    const itemsByPiId = new Map<string, GlassItem[]>();
+    const itemsByPiNumber = new Map<string, GlassItem[]>();
+    for (const item of glassItemsDatabase) {
+      if (item.piId) {
+        let list = itemsByPiId.get(item.piId);
+        if (!list) {
+          list = [];
+          itemsByPiId.set(item.piId, list);
+        }
+        list.push(item);
+      }
+      if (item.piNumber && item.piNumber !== item.piId) {
+        let list = itemsByPiNumber.get(item.piNumber);
+        if (!list) {
+          list = [];
+          itemsByPiNumber.set(item.piNumber, list);
+        }
+        list.push(item);
+      }
+    }
+
     const piFulfillment: PIFulfillmentAnalytics[] = piDatabase.map((pi) => {
-      const piItems = glassItemsDatabase.filter((i) => i.piId === pi.id || i.piNumber === pi.piNumber);
+      const piItems = [
+        ...(pi.id ? itemsByPiId.get(pi.id) || [] : []),
+        ...(pi.piNumber && pi.piNumber !== pi.id ? itemsByPiNumber.get(pi.piNumber) || [] : []),
+      ];
       const totalItems = piItems.length > 0 ? piItems.length : pi.itemsCount || 1;
       const completedItemsInPI = piItems.filter(isItemCompleted).length;
       const totalSqm = piItems.length > 0 ? piItems.reduce((a, b) => a + (b.sqm || 0), 0) : pi.totalSqm || 0;
@@ -932,6 +973,11 @@ export const handleGetPerformanceAnalytics: RequestHandler = (req, res) => {
       bottlenecks,
     };
 
+    if (analyticsCache.size >= 25) {
+      const oldestKey = analyticsCache.keys().next().value;
+      if (oldestKey !== undefined) analyticsCache.delete(oldestKey);
+    }
+    analyticsCache.set(cacheKey, responseData);
     res.json(responseData);
   } catch (error: any) {
     logger.error("Error generating Performance Analytics", { error: error?.message || String(error) });

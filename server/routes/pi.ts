@@ -544,7 +544,13 @@ export async function initProductionDatabase(force = false): Promise<void> {
   await initDbPromise;
 }
 
+let dataVersion = 1;
+export function getDataVersion(): number {
+  return dataVersion;
+}
+
 export function saveDatabase(immediate = false): void {
+  dataVersion++;
   if (process.env.NODE_ENV === "test" || process.env.VITEST) return;
   const executeSave = () => {
     const data: PersistedData = {
@@ -612,34 +618,30 @@ export function createAndBroadcastNotification(params: {
 }
 
 export const handleGetPIs: RequestHandler = (req, res) => {
-  // Sync real-time completion status for all batches in one O(N) pass
-  let statusChanged = false;
+  // Compute real-time completion status in one O(N) pass without mutating DB on GET
   const getPiItems = buildPiItemsLookup();
-  piDatabase.forEach((pi) => {
+  const computedPIs = piDatabase.map((pi) => {
     const piItems = getPiItems(pi);
-    if (piItems.length > 0) {
-      const completedCount = piItems.filter(isItemCompleted).length;
-      if (pi.completedItemsCount !== completedCount) {
-        pi.completedItemsCount = completedCount;
-        statusChanged = true;
-      }
-      const newStatus = completedCount >= piItems.length && piItems.length > 0 ? "Completed" : (completedCount > 0 || piItems.some((i) => i.currentStage !== "Cutting" || i.completedStages?.length || isItemInPackingStage(i)) ? "In Production" : (pi.status || "Pending"));
-      if (pi.status !== newStatus) {
-        pi.status = newStatus;
-        statusChanged = true;
-      }
+    if (piItems.length === 0) return pi;
+    const completedCount = piItems.filter(isItemCompleted).length;
+    const newStatus =
+      completedCount >= piItems.length
+        ? "Completed"
+        : completedCount > 0 ||
+            piItems.some((i) => i.currentStage !== "Cutting" || i.completedStages?.length || isItemInPackingStage(i))
+          ? "In Production"
+          : pi.status || "Pending";
+    if (pi.completedItemsCount === completedCount && pi.status === newStatus) {
+      return pi;
     }
+    return { ...pi, completedItemsCount: completedCount, status: newStatus };
   });
-
-  if (statusChanged) {
-    saveDatabase();
-  }
 
   const page = parseInt(req.query.page as string, 10);
   const limit = Math.min(parseInt(req.query.limit as string, 10) || 20, 100);
   const statusFilter = req.query.status as string | undefined;
 
-  let filtered = piDatabase;
+  let filtered = computedPIs;
   if (statusFilter) {
     filtered = filtered.filter((p) => p.status === statusFilter);
   }
@@ -703,8 +705,17 @@ export const handleDeletePI: RequestHandler = (req, res) => {
   const cleanPiId = (deletedPI.id || "").replace(/^STK-/i, "");
   const cleanPiNo = (deletedPI.piNumber || "").replace(/^STK-/i, "");
 
-  for (let i = glassItemsDatabase.length - 1; i >= 0; i--) {
-    const item = glassItemsDatabase[i];
+  const retainInPlace = <T>(arr: T[], keep: (item: T) => boolean) => {
+    let write = 0;
+    for (let read = 0; read < arr.length; read++) {
+      if (keep(arr[read])) {
+        arr[write++] = arr[read];
+      }
+    }
+    arr.length = write;
+  };
+
+  retainInPlace(glassItemsDatabase, (item) => {
     const isMatch =
       item.piId === deletedPI.id ||
       item.piNumber === deletedPI.piNumber ||
@@ -713,33 +724,20 @@ export const handleDeletePI: RequestHandler = (req, res) => {
     if (isMatch) {
       if (item.serialNumber) deletedIdentifiers.add(item.serialNumber);
       if (item.barcode) deletedIdentifiers.add(item.barcode);
-      glassItemsDatabase.splice(i, 1);
+      return false;
     }
-  }
+    return true;
+  });
 
-  // Clean up associated history records
-  for (let i = productionHistoryDatabase.length - 1; i >= 0; i--) {
-    const h = productionHistoryDatabase[i];
-    if (deletedIdentifiers.has(h.piNumber) || deletedIdentifiers.has(h.serialNumber) || deletedIdentifiers.has(h.barcode)) {
-      productionHistoryDatabase.splice(i, 1);
-    }
-  }
+  // Clean up associated history, reject, and rework records in O(N) single pass
+  const notDeletedIdent = (rec: { piNumber?: string; serialNumber?: string; barcode?: string }) =>
+    !deletedIdentifiers.has(rec.piNumber || "") &&
+    !deletedIdentifiers.has(rec.serialNumber || "") &&
+    !deletedIdentifiers.has(rec.barcode || "");
 
-  // Clean up associated reject records
-  for (let i = rejectDatabase.length - 1; i >= 0; i--) {
-    const r = rejectDatabase[i];
-    if (deletedIdentifiers.has(r.piNumber) || deletedIdentifiers.has(r.serialNumber) || deletedIdentifiers.has(r.barcode)) {
-      rejectDatabase.splice(i, 1);
-    }
-  }
-
-  // Clean up associated rework records
-  for (let i = reworkDatabase.length - 1; i >= 0; i--) {
-    const rw = reworkDatabase[i];
-    if (deletedIdentifiers.has(rw.piNumber) || deletedIdentifiers.has(rw.serialNumber) || deletedIdentifiers.has(rw.barcode)) {
-      reworkDatabase.splice(i, 1);
-    }
-  }
+  retainInPlace(productionHistoryDatabase, notDeletedIdent);
+  retainInPlace(rejectDatabase, notDeletedIdent);
+  retainInPlace(reworkDatabase, notDeletedIdent);
 
   saveDatabase();
   broadcastUpdate("pi_deleted", { piId: deletedPI.id });

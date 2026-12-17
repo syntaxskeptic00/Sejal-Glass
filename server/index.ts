@@ -237,14 +237,33 @@ export function createServer() {
     next();
   });
 
-  // HTTP Request Logger Middleware
+  // Lightweight health endpoint (avoids 404 log noise on health probes)
+  app.get("/health", (_req, res) => {
+    res.status(200).json({ status: "ok" });
+  });
+
+  // HTTP Request Logger Middleware (skip noisy static assets and routine fast polls)
   app.use((req, res, next) => {
     const start = Date.now();
     res.on("finish", () => {
       const durationMs = Date.now() - start;
+      const url = req.originalUrl || req.url || "";
+      const pathOnly = url.split("?")[0];
+      const isRoutinePoll =
+        pathOnly === "/api/production/sync" ||
+        pathOnly === "/api/auth/heartbeat" ||
+        pathOnly === "/health";
+      const isStatic =
+        !pathOnly.startsWith("/api") ||
+        /\.(js|css|png|jpg|jpeg|webp|svg|ico|woff2?|map)$/i.test(pathOnly);
+
+      if ((isStatic || isRoutinePoll) && res.statusCode < 400 && durationMs <= 200) {
+        return;
+      }
+
       logger.info("HTTP Request", {
         method: req.method,
-        url: req.originalUrl || req.url,
+        url,
         status: res.statusCode,
         durationMs,
         ip: req.ip || req.headers["x-forwarded-for"],

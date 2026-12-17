@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { UserRole, RolePermissions, WorkstationAssignment } from "@shared/api";
 import { toast } from "sonner";
 
@@ -68,7 +68,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [permissions, setPermissions] = useState<RolePermissions | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isOnline, setIsOnline] = useState<boolean>(true);
-  const [lastHeartbeat, setLastHeartbeat] = useState<Date | null>(null);
+  const lastHeartbeatRef = useRef<Date | null>(null);
 
   const role: UserRole = user?.role || (localStorage.getItem(ROLE_KEY) as UserRole) || "Admin";
 
@@ -105,7 +105,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           localStorage.setItem(USER_KEY, JSON.stringify(data.user));
           localStorage.setItem(ROLE_KEY, data.user.role);
           setIsOnline(true);
-          setLastHeartbeat(new Date());
+          lastHeartbeatRef.current = new Date();
         }
       } else {
         // Token invalid or expired
@@ -147,7 +147,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
         if (res.ok) {
           setIsOnline(true);
-          setLastHeartbeat(new Date());
+          lastHeartbeatRef.current = new Date();
         } else if (res.status === 401 || res.status === 403) {
           // Token revoked or session terminated remotely
           setIsOnline(false);
@@ -238,7 +238,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(receivedUser);
       if (data.permissions) setPermissions(data.permissions);
       setIsOnline(true);
-      setLastHeartbeat(new Date());
+      lastHeartbeatRef.current = new Date();
 
       try {
         localStorage.setItem(TOKEN_KEY, receivedToken);
@@ -438,29 +438,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return false;
   }, [isAdmin, isSupervisor, isOperator, user, permissions]);
 
+  const authContextValue = useMemo<AuthContextType>(
+    () => ({
+      user,
+      role,
+      token,
+      sessionId,
+      permissions,
+      isAuthenticated: Boolean(token && user),
+      isLoading,
+      isOnline,
+      lastHeartbeat: lastHeartbeatRef.current,
+      isAdmin,
+      isSupervisor,
+      isOperator,
+      canAccessTab,
+      canPerformAction,
+      login,
+      logout,
+      getAuthHeaders,
+      refreshSession: checkAuth,
+    }),
+    [
+      user,
+      role,
+      token,
+      sessionId,
+      permissions,
+      isLoading,
+      isOnline,
+      isAdmin,
+      isSupervisor,
+      isOperator,
+      canAccessTab,
+      canPerformAction,
+      login,
+      logout,
+      getAuthHeaders,
+      checkAuth,
+    ]
+  );
+
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        role,
-        token,
-        sessionId,
-        permissions,
-        isAuthenticated: Boolean(token && user),
-        isLoading,
-        isOnline,
-        lastHeartbeat,
-        isAdmin,
-        isSupervisor,
-        isOperator,
-        canAccessTab,
-        canPerformAction,
-        login,
-        logout,
-        getAuthHeaders,
-        refreshSession: checkAuth,
-      }}
-    >
+    <AuthContext.Provider value={authContextValue}>
       {children}
     </AuthContext.Provider>
   );

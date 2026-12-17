@@ -229,7 +229,8 @@ export const handleScanLookup: RequestHandler = (req, res) => {
     }
   }
 
-  const item = findBestMatchingItem(glassItemsDatabase, String(code), effectiveStage || undefined);
+  // Pass pre-filtered matches so we don't scan glassItemsDatabase twice
+  const item = findBestMatchingItem(matches, String(code), effectiveStage || undefined);
 
   if (!item) {
     res.status(404).json({ message: `No glass item found for code: ${code}` });
@@ -4495,7 +4496,8 @@ export const handleDeleteItems: RequestHandler = (req, res) => {
   const deletedIdentifiers = new Set<string>();
   const affectedPiIds = new Set<string>();
 
-  for (let i = glassItemsDatabase.length - 1; i >= 0; i--) {
+  let writeIdx = 0;
+  for (let i = 0; i < glassItemsDatabase.length; i++) {
     const item = glassItemsDatabase[i];
     const match =
       targetSerials.has(item.serialNumber.toLowerCase()) ||
@@ -4510,9 +4512,11 @@ export const handleDeleteItems: RequestHandler = (req, res) => {
       if (item.id) deletedIdentifiers.add(item.id);
       if (item.piId) affectedPiIds.add(item.piId);
       if (item.piNumber) affectedPiIds.add(item.piNumber);
-      glassItemsDatabase.splice(i, 1);
+    } else {
+      glassItemsDatabase[writeIdx++] = item;
     }
   }
+  glassItemsDatabase.length = writeIdx;
 
   if (deletedItems.length === 0) {
     res.status(404).json({ message: "No matching glass items found to delete" });

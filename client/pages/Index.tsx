@@ -70,8 +70,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { PIMaster, GlassItem, DashboardStats, UserRole, ProductionStage, SystemNotification, RejectRecord, ReworkRecord, countPairingBufferUnits } from "@shared/api";
 import { TableHorizontalScrollWrapper } from "@/components/TableHorizontalScrollWrapper";
 import { ProductionStageView } from "@/components/ProductionStageView";
-import { SettingsView } from "@/components/SettingsView";
-import { ProductionOverviewView } from "@/components/ProductionOverviewView";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { toast } from "sonner";
 import { AppSidebar } from "@/components/AppSidebar";
@@ -79,13 +77,23 @@ import { useAuth } from "@/context/AuthContext";
 import { formatBatchNumber, formatPlatformDate, formatPlatformTime, getItemFinish, isDguGlass, isLaminatedGlass, isDlguGlass, isDispatchedItem, calculateAssembledUnits, countPackingUnits, parseRackInfo, isPackingIguItem, isPackingLamiItem, isItemInPackingStage, isItemInFinishedStage, isItemCompleted, getAllocatedPackingRack, getActivePackingShift } from "@/lib/utils";
 import { exportStageWipToExcel, exportBatchProgressMatrixToExcel } from "@/lib/excelExport";
 
-import { StickerUploaderModal } from "@/components/StickerUploaderModal";
-import { UploadedPdfsModal } from "@/components/UploadedPdfsModal";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import { scannerAudio } from "@/lib/audioBeep";
 import { findBestMatchingItem, cleanScannedBarcode, evaluateScanStatus } from "@/lib/barcode";
 import { parseRackBarcode, formatRackBarcode } from "@shared/barcodeConfig";
 // Lazy-load heavy modals and sub-views to keep initial page bundle ultra-fast over ngrok/tunnels
+const SettingsView = React.lazy(() =>
+  import("@/components/SettingsView").then((m) => ({ default: m.SettingsView }))
+);
+const ProductionOverviewView = React.lazy(() =>
+  import("@/components/ProductionOverviewView").then((m) => ({ default: m.ProductionOverviewView }))
+);
+const StickerUploaderModal = React.lazy(() =>
+  import("@/components/StickerUploaderModal").then((m) => ({ default: m.StickerUploaderModal }))
+);
+const UploadedPdfsModal = React.lazy(() =>
+  import("@/components/UploadedPdfsModal").then((m) => ({ default: m.UploadedPdfsModal }))
+);
 const ManualPIModal = React.lazy(() =>
   import("@/components/ManualPIModal").then((m) => ({ default: m.ManualPIModal }))
 );
@@ -113,6 +121,19 @@ const DispatchedHistoryView = React.lazy(() =>
 const PackingListView = React.lazy(() =>
   import("@/components/PackingListView").then((m) => ({ default: m.PackingListView }))
 );
+
+const dubaiGbFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Dubai",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
+const dubaiIsoFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Dubai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
 
 // Standalone Dubai Live Clock to avoid re-rendering entire Index component every 1 second
 const DubaiClock: React.FC = React.memo(() => {
@@ -1917,6 +1938,9 @@ export default function Index() {
       "LAMI"
     );
     const packedFinishedUnits = finishedIguUnits + finishedLamiUnits;
+    const totalCompletedPcs = items
+      .filter((i) => i.status !== "Rejected" && !(i as any).isRejected && isItemCompleted(i))
+      .reduce((acc, curr) => acc + (curr.qty || 1), 0);
 
     return {
       totalPI: pis.length || (stats?.totalPI ?? 0),
@@ -1936,6 +1960,7 @@ export default function Index() {
       finishedItems: packedFinishedUnits,
       dispatchedItems: stats?.dispatchedItems !== undefined ? stats.dispatchedItems : pipelineMetrics.dispatchedItems,
       totalCompletedItems: packedFinishedUnits + (stats?.dispatchedItems !== undefined ? stats.dispatchedItems : pipelineMetrics.dispatchedItems),
+      totalCompletedPcs,
       rejectItems: stats?.rejectItems !== undefined ? stats.rejectItems : pipelineMetrics.rejectedItems,
       reworkItems: stats?.reworkItems !== undefined ? stats.reworkItems : pipelineMetrics.reworkItems,
     };
@@ -2205,6 +2230,183 @@ export default function Index() {
       })
       .slice(0, 4);
   }, [items]);
+
+  const overviewSummary = useMemo(() => {
+    const now = new Date();
+    const todayDubaiStr = dubaiGbFormatter.format(now);
+    const todayIsoDubai = dubaiIsoFormatter.format(now);
+
+    if (activeTab !== "overview") {
+      return {
+        now,
+        todayDubaiStr,
+        todayIsoDubai,
+        totalItems: 0,
+        completedItems: 0,
+        inProgressItems: 0,
+        pendingItems: 0,
+        rejectedItems: 0,
+        totalUnits: 0,
+        completedUnits: 0,
+        inProgressUnits: 0,
+        pendingUnits: 0,
+        rejectedUnits: 0,
+        grandTotal: 1,
+        completedPct: 0,
+        inProgressPct: 0,
+        pendingPct: 0,
+        rejectedPct: 0,
+        donutGrad: "#e2e8f0",
+      };
+    }
+
+    const filteredSummaryItems = items.filter((item) => {
+      if (summaryTimeFilter === "All") return true;
+
+      const rawDate = item.optDate || item.delDate || item.updatedAt || (item as any).createdAt || "";
+      let formattedItemDate = "";
+      let isoItemDate = "";
+      if (item.updatedAt) {
+        const d = new Date(item.updatedAt);
+        if (!isNaN(d.getTime())) {
+          formattedItemDate = dubaiGbFormatter.format(d);
+          isoItemDate = dubaiIsoFormatter.format(d);
+        }
+      }
+
+      const isToday =
+        rawDate.includes(todayDubaiStr) ||
+        rawDate.includes(todayIsoDubai) ||
+        formattedItemDate === todayDubaiStr ||
+        isoItemDate === todayIsoDubai ||
+        Boolean(item.dispatchedAt && item.dispatchedAt.startsWith(todayIsoDubai));
+
+      if (summaryTimeFilter === "Today") {
+        return isToday || (!isDispatchedItem(item) && !isItemInFinishedStage(item));
+      }
+
+      if (summaryTimeFilter === "Week") {
+        const itemTime = item.updatedAt ? new Date(item.updatedAt).getTime() : now.getTime();
+        const diffDays = Math.abs(now.getTime() - itemTime) / (1000 * 60 * 60 * 24);
+        return diffDays <= 7 || (!isDispatchedItem(item) && !isItemInFinishedStage(item));
+      }
+
+      if (summaryTimeFilter === "Month") {
+        const itemTime = item.updatedAt ? new Date(item.updatedAt).getTime() : now.getTime();
+        const diffDays = Math.abs(now.getTime() - itemTime) / (1000 * 60 * 60 * 24);
+        return diffDays <= 30 || (!isDispatchedItem(item) && !isItemInFinishedStage(item));
+      }
+
+      return true;
+    });
+
+    const unresolvedRejectSerials = new Set(rejects.filter((r) => !(r as any).resolved).map((r) => r.serialNumber));
+    const rejectedSummaryItems: GlassItem[] = [];
+    const completedSummaryItems: GlassItem[] = [];
+    const inProgressSummaryItems: GlassItem[] = [];
+    const pendingSummaryItems: GlassItem[] = [];
+
+    for (const i of filteredSummaryItems) {
+      const isRej =
+        i.status === "Rejected" ||
+        ((i as any).isRejected && i.status !== "Completed") ||
+        unresolvedRejectSerials.has(i.serialNumber);
+      if (isRej && i.status !== "Completed") {
+        rejectedSummaryItems.push(i);
+        continue;
+      }
+      if (!isRej && isItemCompleted(i)) {
+        completedSummaryItems.push(i);
+        continue;
+      }
+      if (
+        !isRej &&
+        (i.status === "In Production" ||
+          i.status === "Reworking" ||
+          isItemInPackingStage(i) ||
+          (i.completedStages && i.completedStages.length > 0) ||
+          (i.currentStage && i.currentStage !== "Cutting"))
+      ) {
+        inProgressSummaryItems.push(i);
+        continue;
+      }
+      if (!isRej) {
+        pendingSummaryItems.push(i);
+      }
+    }
+
+    const totalItems = filteredSummaryItems.reduce((acc, curr) => acc + (curr.qty || 1), 0);
+    const completedItems = completedSummaryItems.reduce((acc, curr) => acc + (curr.qty || 1), 0);
+    const inProgressItems = inProgressSummaryItems.reduce((acc, curr) => acc + (curr.qty || 1), 0);
+    const pendingItems = pendingSummaryItems.reduce((acc, curr) => acc + (curr.qty || 1), 0);
+    const rejectedItems =
+      stats?.rejectItems !== undefined
+        ? stats.rejectItems
+        : rejectedSummaryItems.reduce((acc, curr) => acc + (curr.qty || 1), 0);
+
+    const totalUnitsCalculated = calculateAssembledUnits(filteredSummaryItems).totalUnits;
+    const totalUnits = totalItems > 0 ? (totalUnitsCalculated > 0 ? totalUnitsCalculated : Math.ceil(totalItems / 2)) : 0;
+    const completedUnitsCalculated = calculateAssembledUnits(completedSummaryItems).totalUnits;
+    const completedUnits =
+      completedItems > 0 ? (completedUnitsCalculated > 0 ? completedUnitsCalculated : Math.ceil(completedItems / 2)) : 0;
+    const inProgressUnitsCalculated = calculateAssembledUnits(inProgressSummaryItems).totalUnits;
+    const inProgressUnits =
+      inProgressItems > 0 ? (inProgressUnitsCalculated > 0 ? inProgressUnitsCalculated : Math.ceil(inProgressItems / 2)) : 0;
+    const pendingUnitsCalculated = calculateAssembledUnits(pendingSummaryItems).totalUnits;
+    const pendingUnits =
+      pendingItems > 0 ? (pendingUnitsCalculated > 0 ? pendingUnitsCalculated : Math.ceil(pendingItems / 2)) : 0;
+    const rejectedUnitsCalculated = calculateAssembledUnits(rejectedSummaryItems).totalUnits;
+    const rejectedUnits =
+      rejectedItems > 0 ? (rejectedUnitsCalculated > 0 ? rejectedUnitsCalculated : Math.ceil(rejectedItems / 2)) : 0;
+
+    const grandTotal = Math.max(1, totalItems);
+    const grandTotalUnits = Math.max(1, totalUnits);
+    const completedPct =
+      totalUnits > 0 ? Math.round((completedUnits / grandTotalUnits) * 100) : totalItems > 0 ? Math.round((completedItems / grandTotal) * 100) : 0;
+    const inProgressPct =
+      totalUnits > 0 ? Math.round((inProgressUnits / grandTotalUnits) * 100) : totalItems > 0 ? Math.round((inProgressItems / grandTotal) * 100) : 0;
+    const pendingPct =
+      totalUnits > 0 ? Math.round((pendingUnits / grandTotalUnits) * 100) : totalItems > 0 ? Math.round((pendingItems / grandTotal) * 100) : 0;
+    const rejectedPct =
+      totalUnits > 0 ? Math.round((rejectedUnits / grandTotalUnits) * 100) : totalItems > 0 ? Math.round((rejectedItems / grandTotal) * 100) : 0;
+
+    let donutGrad = "#e2e8f0";
+    if (totalUnits > 0 || totalItems > 0) {
+      if (completedPct === 100) {
+        donutGrad = "#10b981";
+      } else if (inProgressPct === 100) {
+        donutGrad = "#3b82f6";
+      } else if (pendingPct === 100) {
+        donutGrad = "#f59e0b";
+      } else if (rejectedPct === 100) {
+        donutGrad = "#ef4444";
+      } else {
+        donutGrad = `conic-gradient(#10b981 0 ${completedPct}%, #3b82f6 ${completedPct}% ${completedPct + inProgressPct}%, #f59e0b ${completedPct + inProgressPct}% ${completedPct + inProgressPct + pendingPct}%, #ef4444 ${completedPct + inProgressPct + pendingPct}% 100%)`;
+      }
+    }
+
+    return {
+      now,
+      todayDubaiStr,
+      todayIsoDubai,
+      totalItems,
+      completedItems,
+      inProgressItems,
+      pendingItems,
+      rejectedItems,
+      totalUnits,
+      completedUnits,
+      inProgressUnits,
+      pendingUnits,
+      rejectedUnits,
+      grandTotal,
+      completedPct,
+      inProgressPct,
+      pendingPct,
+      rejectedPct,
+      donutGrad,
+    };
+  }, [activeTab, items, rejects, summaryTimeFilter, stats?.rejectItems]);
 
   return (
     <div className="h-screen bg-[#f8fafc] text-slate-900 flex font-sans overflow-hidden">
@@ -2546,110 +2748,25 @@ export default function Index() {
           <main className={`flex-1 overflow-y-auto bg-[#f8fafc] ${activeTab === "overview" ? "" : activeTab === "settings" ? "p-2 sm:p-3 space-y-2" : "p-4 sm:p-5 space-y-4"}`}>
             {/* TAB: OVERVIEW DASHBOARD */}
             {activeTab === "overview" && (() => {
-              const now = new Date();
-              const todayDubaiStr = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dubai", day: "2-digit", month: "2-digit", year: "numeric" }).format(now);
-              const todayIsoDubai = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-
-              const filteredSummaryItems = items.filter((item) => {
-                if (summaryTimeFilter === "All") return true;
-
-                const rawDate = item.optDate || item.delDate || item.updatedAt || (item as any).createdAt || "";
-                const formattedItemDate = item.updatedAt ? new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dubai", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(item.updatedAt)) : "";
-                const isoItemDate = item.updatedAt ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dubai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(item.updatedAt)) : "";
-
-                const isToday =
-                  rawDate.includes(todayDubaiStr) ||
-                  rawDate.includes(todayIsoDubai) ||
-                  formattedItemDate === todayDubaiStr ||
-                  isoItemDate === todayIsoDubai ||
-                  Boolean(item.dispatchedAt && item.dispatchedAt.startsWith(todayIsoDubai));
-
-                if (summaryTimeFilter === "Today") {
-                  return isToday || (!isDispatchedItem(item) && !isItemInFinishedStage(item));
-                }
-
-                if (summaryTimeFilter === "Week") {
-                  const itemTime = item.updatedAt ? new Date(item.updatedAt).getTime() : now.getTime();
-                  const diffDays = Math.abs(now.getTime() - itemTime) / (1000 * 60 * 60 * 24);
-                  return diffDays <= 7 || (!isDispatchedItem(item) && !isItemInFinishedStage(item));
-                }
-
-                if (summaryTimeFilter === "Month") {
-                  const itemTime = item.updatedAt ? new Date(item.updatedAt).getTime() : now.getTime();
-                  const diffDays = Math.abs(now.getTime() - itemTime) / (1000 * 60 * 60 * 24);
-                  return diffDays <= 30 || (!isDispatchedItem(item) && !isItemInFinishedStage(item));
-                }
-
-                return true;
-              });
-
-              const unresolvedRejectSerials = new Set(rejects.filter((r) => !(r as any).resolved).map((r) => r.serialNumber));
-              const rejectedSummaryItems = filteredSummaryItems.filter(
-                (i) => (i.status === "Rejected" || ((i as any).isRejected && i.status !== "Completed") || unresolvedRejectSerials.has(i.serialNumber)) && i.status !== "Completed"
-              );
-              const completedSummaryItems = filteredSummaryItems.filter(
-                (i) => i.status !== "Rejected" && !(i as any).isRejected && !unresolvedRejectSerials.has(i.serialNumber) && isItemCompleted(i)
-              );
-              const inProgressSummaryItems = filteredSummaryItems.filter(
-                (i) =>
-                  i.status !== "Rejected" &&
-                  !(i as any).isRejected &&
-                  !unresolvedRejectSerials.has(i.serialNumber) &&
-                  !completedSummaryItems.some((c) => c.id === i.id) &&
-                  (i.status === "In Production" ||
-                    i.status === "Reworking" ||
-                    isItemInPackingStage(i) ||
-                    (i.completedStages && i.completedStages.length > 0) ||
-                    (i.currentStage && i.currentStage !== "Cutting"))
-              );
-              const pendingSummaryItems = filteredSummaryItems.filter(
-                (i) =>
-                  i.status !== "Rejected" &&
-                  !(i as any).isRejected &&
-                  !unresolvedRejectSerials.has(i.serialNumber) &&
-                  !completedSummaryItems.some((c) => c.id === i.id) &&
-                  !inProgressSummaryItems.some((p) => p.id === i.id)
-              );
-
-              const totalItems = filteredSummaryItems.reduce((acc, curr) => acc + (curr.qty || 1), 0);
-              const completedItems = completedSummaryItems.reduce((acc, curr) => acc + (curr.qty || 1), 0);
-              const inProgressItems = inProgressSummaryItems.reduce((acc, curr) => acc + (curr.qty || 1), 0);
-              const pendingItems = pendingSummaryItems.reduce((acc, curr) => acc + (curr.qty || 1), 0);
-              const rejectedItems = stats?.rejectItems !== undefined ? stats.rejectItems : rejectedSummaryItems.reduce((acc, curr) => acc + (curr.qty || 1), 0);
-
-              // Assembled Unit Counts
-              const totalUnitsCalculated = calculateAssembledUnits(filteredSummaryItems).totalUnits;
-              const totalUnits = totalItems > 0 ? (totalUnitsCalculated > 0 ? totalUnitsCalculated : Math.ceil(totalItems / 2)) : 0;
-              const completedUnitsCalculated = calculateAssembledUnits(completedSummaryItems).totalUnits;
-              const completedUnits = completedItems > 0 ? (completedUnitsCalculated > 0 ? completedUnitsCalculated : Math.ceil(completedItems / 2)) : 0;
-              const inProgressUnitsCalculated = calculateAssembledUnits(inProgressSummaryItems).totalUnits;
-              const inProgressUnits = inProgressItems > 0 ? (inProgressUnitsCalculated > 0 ? inProgressUnitsCalculated : Math.ceil(inProgressItems / 2)) : 0;
-              const pendingUnitsCalculated = calculateAssembledUnits(pendingSummaryItems).totalUnits;
-              const pendingUnits = pendingItems > 0 ? (pendingUnitsCalculated > 0 ? pendingUnitsCalculated : Math.ceil(pendingItems / 2)) : 0;
-              const rejectedUnitsCalculated = calculateAssembledUnits(rejectedSummaryItems).totalUnits;
-              const rejectedUnits = rejectedItems > 0 ? (rejectedUnitsCalculated > 0 ? rejectedUnitsCalculated : Math.ceil(rejectedItems / 2)) : 0;
-
-              const grandTotal = Math.max(1, totalItems);
-              const grandTotalUnits = Math.max(1, totalUnits);
-              const completedPct = totalUnits > 0 ? Math.round((completedUnits / grandTotalUnits) * 100) : (totalItems > 0 ? Math.round((completedItems / grandTotal) * 100) : 0);
-              const inProgressPct = totalUnits > 0 ? Math.round((inProgressUnits / grandTotalUnits) * 100) : (totalItems > 0 ? Math.round((inProgressItems / grandTotal) * 100) : 0);
-              const pendingPct = totalUnits > 0 ? Math.round((pendingUnits / grandTotalUnits) * 100) : (totalItems > 0 ? Math.round((pendingItems / grandTotal) * 100) : 0);
-              const rejectedPct = totalUnits > 0 ? Math.round((rejectedUnits / grandTotalUnits) * 100) : (totalItems > 0 ? Math.round((rejectedItems / grandTotal) * 100) : 0);
-              // Real dynamic Production Efficiency:
-              let donutGrad = "#e2e8f0";
-              if (totalUnits > 0 || totalItems > 0) {
-                if (completedPct === 100) {
-                  donutGrad = "#10b981";
-                } else if (inProgressPct === 100) {
-                  donutGrad = "#3b82f6";
-                } else if (pendingPct === 100) {
-                  donutGrad = "#f59e0b";
-                } else if (rejectedPct === 100) {
-                  donutGrad = "#ef4444";
-                } else {
-                  donutGrad = `conic-gradient(#10b981 0 ${completedPct}%, #3b82f6 ${completedPct}% ${completedPct + inProgressPct}%, #f59e0b ${completedPct + inProgressPct}% ${completedPct + inProgressPct + pendingPct}%, #ef4444 ${completedPct + inProgressPct + pendingPct}% 100%)`;
-                }
-              }
+              const {
+                now,
+                totalItems,
+                completedItems,
+                inProgressItems,
+                pendingItems,
+                rejectedItems,
+                totalUnits,
+                completedUnits,
+                inProgressUnits,
+                pendingUnits,
+                rejectedUnits,
+                grandTotal,
+                completedPct,
+                inProgressPct,
+                pendingPct,
+                rejectedPct,
+                donutGrad,
+              } = overviewSummary;
               return (
                 <div style={{ padding: '13px 14px 15px' }}>
                   {/* HERO BANNER */}
@@ -2692,7 +2809,7 @@ export default function Index() {
                         <div className="ppb-sparkline">{[12, 21, 27, 35, 41, 50, 64, 78].map((h, i) => <i key={i} style={{ height: `${h}%`, background: '#10b981' }} />)}</div>
                       </div>
                       <div className="ppb-metric-note ppb-note-green">
-                        <CheckCircle2 className="w-3.5 h-3.5" />Quality Inspected • {completedItems} Pcs{effectiveStats.dispatchedItems > 0 ? ` (${effectiveStats.dispatchedItems} Dispatched)` : ""}
+                        <CheckCircle2 className="w-3.5 h-3.5" />Quality Inspected • {effectiveStats.totalCompletedPcs ?? completedItems} Pcs{effectiveStats.dispatchedItems > 0 ? ` (${effectiveStats.dispatchedItems} Dispatched)` : ""}
                       </div>
                     </div>
 
@@ -3467,13 +3584,15 @@ export default function Index() {
 
             {/* TAB: PRODUCTION OVERVIEW */}
             {activeTab === "production-overview" && (
-              <ProductionOverviewView
-                items={items}
-                pis={pis}
-                stats={stats}
-                onNavigateTab={(tab) => setActiveTab(tab as any)}
-                onOpenPIDetails={openPIDetails}
-              />
+              <React.Suspense fallback={<div className="p-8 text-center text-slate-400 text-xs">Loading Production Overview...</div>}>
+                <ProductionOverviewView
+                  items={items}
+                  pis={pis}
+                  stats={stats}
+                  onNavigateTab={(tab) => setActiveTab(tab as any)}
+                  onOpenPIDetails={openPIDetails}
+                />
+              </React.Suspense>
             )}
 
             {/* OTHER WORKSTATION TABS (Cutting, DGU, Lamination, Finished) */}
@@ -4331,7 +4450,9 @@ export default function Index() {
             {/* TAB: SETTINGS */}
             {activeTab === "settings" && (
               <div className="flex-1 w-full animate-in fade-in duration-200">
-                <SettingsView />
+                <React.Suspense fallback={<div className="p-8 text-center text-slate-400 text-xs">Loading Settings...</div>}>
+                  <SettingsView />
+                </React.Suspense>
               </div>
             )}
           </main>

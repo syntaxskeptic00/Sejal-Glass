@@ -160,7 +160,9 @@ export const PerformanceAnalyticsView: React.FC<{
     try {
       const [res, dashRes] = await Promise.all([
         fetch(`/api/analytics/performance`),
-        fetch(`/api/production/dashboard`).catch(() => null),
+        effectiveStats
+          ? Promise.resolve(null)
+          : fetch(`/api/production/dashboard?summaryOnly=1`).catch(() => null),
       ]);
       if (!res.ok) throw new Error("Failed to load analytics data");
       const json: PerformanceAnalyticsData = await res.json();
@@ -286,11 +288,13 @@ export const PerformanceAnalyticsView: React.FC<{
     fetchAnalytics(true);
   }, []);
 
-  // Real-time Background Auto-Sync (60 seconds fallback)
+  // Real-time Background Auto-Sync (paused when tab is hidden)
   useEffect(() => {
     if (!autoSync) return;
     const interval = setInterval(() => {
-      fetchAnalytics(false);
+      if (!document.hidden) {
+        fetchAnalytics(false);
+      }
     }, 10000);
     return () => clearInterval(interval);
   }, [autoSync]);

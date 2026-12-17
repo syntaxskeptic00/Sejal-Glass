@@ -45,6 +45,7 @@ import {
   isDlguGlass,
   isDispatchedItem,
   calculateAssembledUnits,
+  countPackingUnits,
   isPackingIguItem,
   isPackingLamiItem,
   isItemInPackingStage,
@@ -129,11 +130,20 @@ export const ProductionOverviewView: React.FC<ProductionOverviewViewProps> = ({
     const rejectedCount = Math.max(stats?.rejectItems ?? 0, rejectedItemsList.reduce((acc, curr) => acc + (curr.qty || 1), 0));
     const reworkCount = Math.max(stats?.reworkItems ?? 0, reworkItemsList.reduce((acc, curr) => acc + (curr.qty || 1), 0));
 
-    // Assembled Units in Finished / Ready for Dispatch
-    const finishedMetrics = calculateAssembledUnits(finishedItemsList);
-    const finishedUnits = finishedItemsList.length > 0
-      ? (finishedMetrics.totalUnits || (stats?.finishedItems !== undefined && stats.finishedItems > 0 ? stats.finishedItems : Math.ceil(finishedCount / 2)))
-      : 0;
+    // Assembled Units in Finished / Ready for Dispatch (same countPackingUnits logic as Sidebar & Live Production Line)
+    const finishedIguUnits = countPackingUnits(
+      finishedItemsList.filter(
+        (i) => isDguGlass(i) || isDlguGlass(i) || (i as any).glassCategory === "DGU" || (i as any).glassCategory === "DLGU"
+      ),
+      "IGU"
+    );
+    const finishedLamiUnits = countPackingUnits(
+      finishedItemsList.filter(
+        (i) => !isDguGlass(i) && !isDlguGlass(i) && (i as any).glassCategory !== "DGU" && (i as any).glassCategory !== "DLGU"
+      ),
+      "LAMI"
+    );
+    const finishedUnits = finishedItemsList.length > 0 ? finishedIguUnits + finishedLamiUnits : 0;
 
     // SQMs
     const cuttingSqm = parseFloat(cuttingItemsList.reduce((acc, curr) => acc + (curr.sqm || 0), 0).toFixed(2));

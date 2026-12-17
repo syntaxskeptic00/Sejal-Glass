@@ -165,17 +165,20 @@ export const PairingBufferView: React.FC<PairingBufferViewProps> = ({
   const [scanInput, setScanInput] = useState("");
   const scanInputRef = useRef<HTMLInputElement>(null);
 
+  // Index PIs once for O(1) lookup across all Pairing memos
+  const { piMapById, piMapByNumber } = useMemo(() => {
+    const byId = new Map<string, (typeof pis)[0]>();
+    const byNumber = new Map<string, (typeof pis)[0]>();
+    for (let p = 0; p < pis.length; p++) {
+      if (pis[p].id) byId.set(pis[p].id, pis[p]);
+      if (pis[p].piNumber) byNumber.set(pis[p].piNumber, pis[p]);
+    }
+    return { piMapById: byId, piMapByNumber: byNumber };
+  }, [pis]);
+
   // Available PIs (extracting unique Order/PI numbers from items)
   const availablePIs = useMemo(() => {
     const map = new Map<string, { id: string; piNumber: string; customerName: string; totalItems: number; cutItems: number }>();
-
-    // Index PIs for fast lookup
-    const piMapById = new Map<string, (typeof pis)[0]>();
-    const piMapByNumber = new Map<string, (typeof pis)[0]>();
-    for (let p = 0; p < pis.length; p++) {
-      if (pis[p].id) piMapById.set(pis[p].id, pis[p]);
-      if (pis[p].piNumber) piMapByNumber.set(pis[p].piNumber, pis[p]);
-    }
 
     items.forEach((item) => {
       if (isDispatchedItem(item)) return;
@@ -240,14 +243,14 @@ export const PairingBufferView: React.FC<PairingBufferViewProps> = ({
     });
 
     return Array.from(map.values());
-  }, [items, pis]);
+  }, [items, pis, piMapById, piMapByNumber]);
 
   // Available Customers extracted from uploaded stickers & master PIs
   const availableCustomers = useMemo(() => {
     const map = new Map<string, { name: string; totalItems: number; cutItems: number }>();
     items.forEach((item) => {
       if (isDispatchedItem(item)) return;
-      const parentPI = pis.find((p) => p.id === item.piId || p.piNumber === item.piNumber);
+      const parentPI = (item.piId ? piMapById.get(item.piId) : null) || (item.piNumber ? piMapByNumber.get(item.piNumber) : null);
       const cust = (parentPI?.customerName || (item as any).customerName || (item as any).clientName || "Customer").trim();
       if (cust) {
         if (!map.has(cust)) {
@@ -269,7 +272,7 @@ export const PairingBufferView: React.FC<PairingBufferViewProps> = ({
       }
     });
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [items, pis]);
+  }, [items, pis, piMapById, piMapByNumber]);
 
   // Aggregate and build consolidated position rows (matching exact Sticker Upload table layout)
   const consolidatedRows = useMemo<ConsolidatedPositionRow[]>(() => {
@@ -431,12 +434,23 @@ export const PairingBufferView: React.FC<PairingBufferViewProps> = ({
       };
     });
 
-    // 2. Compute 1+1 DGU, Lamination & DLGU Pairing status across rows with exact sticker matching
+    // 2. Compute 1+1 DGU, Lamination & DLGU Pairing status across rows using O(N) category+POS buckets
+    const rowsByBucket = new Map<string, ConsolidatedPositionRow[]>();
+    for (const r of rows) {
+      const bucketKey = `${r.glassCategory}:${r.dlguPhase || ""}:${String(r.posNo || "").trim().toLowerCase()}`;
+      let list = rowsByBucket.get(bucketKey);
+      if (!list) {
+        list = [];
+        rowsByBucket.set(bucketKey, list);
+      }
+      list.push(r);
+    }
+
     rows.forEach((row) => {
       const oppositeFinish = row.finish === "Colour" ? "Clear" : "Colour";
-      // Find partner row:
-      // Match by Order No / PI, POS No, exact Width x Height, OB No, and Customer/Project
-      const partner = rows.find(
+      const bucketKey = `${row.glassCategory}:${row.dlguPhase || ""}:${String(row.posNo || "").trim().toLowerCase()}`;
+      const candidates = rowsByBucket.get(bucketKey) || [];
+      const partner = candidates.find(
         (r) =>
           r.id !== row.id &&
           r.glassCategory === row.glassCategory &&
@@ -540,7 +554,7 @@ export const PairingBufferView: React.FC<PairingBufferViewProps> = ({
         const q = (searchTerm || externalSearchTerm || "").toLowerCase().trim();
         if (!q) return true;
 
-        const parentPI = pis.find((p) => p.id === row.piId || p.piNumber === row.piNumber);
+        const parentPI = (row.piId ? piMapById.get(row.piId) : null) || (row.piNumber ? piMapByNumber.get(row.piNumber) : null);
         const rawItemsMatch = row.rawItems && row.rawItems.some((itm) =>
           (itm.serialNumber && itm.serialNumber.toLowerCase().includes(q)) ||
           (itm.barcode && itm.barcode.toLowerCase().includes(q)) ||
@@ -694,7 +708,7 @@ export const PairingBufferView: React.FC<PairingBufferViewProps> = ({
         else hasClear = true;
         if (r.projectName) projectsSet.add(r.projectName);
 
-        const parentPI = pis.find((p) => p.id === r.piId || p.piNumber === r.piNumber);
+        const parentPI = (r.piId ? piMapById.get(r.piId) : null) || (r.piNumber ? piMapByNumber.get(r.piNumber) : null);
         if (parentPI?.fileName) pdfFilesSet.add(parentPI.fileName);
         r.rawItems.forEach((it) => {
           if ((it as any).fileName) pdfFilesSet.add((it as any).fileName);
@@ -1083,9 +1097,21 @@ export const PairingBufferView: React.FC<PairingBufferViewProps> = ({
 
   const selectedPIObject = pis.find((p) => p.id === selectedPIFilter || p.piNumber === selectedPIFilter || p.proformaInvNo === selectedPIFilter);
 
-  const totalBufferItems = items.filter((i) => i.currentStage === "Pairing").length;
-  const totalBufferSqm = items.filter((i) => i.currentStage === "Pairing").reduce((acc, i) => acc + (i.sqm || 0), 0);
-  const readyPairsCount = filteredRows.reduce((acc, r) => acc + (r.readyPairsCount || 0), 0);
+  const { totalBufferItems, totalBufferSqm } = useMemo(() => {
+    let count = 0;
+    let sqm = 0;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].currentStage === "Pairing") {
+        count++;
+        sqm += items[i].sqm || 0;
+      }
+    }
+    return { totalBufferItems: count, totalBufferSqm: sqm };
+  }, [items]);
+  const readyPairsCount = useMemo(
+    () => filteredRows.reduce((acc, r) => acc + (r.readyPairsCount || 0), 0),
+    [filteredRows]
+  );
 
   return (
     <div className="space-y-4 animate-in fade-in duration-200">

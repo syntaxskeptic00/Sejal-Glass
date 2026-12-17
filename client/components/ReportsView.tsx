@@ -415,44 +415,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     fetchReports(true);
   }, []);
 
-  // Real-Time auto-refresh polling interval (every 10 seconds) + SSE event listener
+  // Real-Time auto-refresh polling interval (paused when tab is hidden; SSE is managed centrally by Index)
   useEffect(() => {
-    let eventSource: EventSource | null = null;
-    let debounceTimer: NodeJS.Timeout | null = null;
-    try {
-      eventSource = new EventSource("/api/production/events");
-      const handleStreamUpdate = () => {
-        if (debounceTimer) clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(() => {
-          fetchReports(false);
-        }, 500);
-      };
-      eventSource.addEventListener("stage_advanced", handleStreamUpdate);
-      eventSource.addEventListener("item_rejected", handleStreamUpdate);
-      eventSource.addEventListener("item_reworked", handleStreamUpdate);
-      eventSource.addEventListener("excel_uploaded", handleStreamUpdate);
-      eventSource.addEventListener("sticker_batch_uploaded", handleStreamUpdate);
-      eventSource.addEventListener("pi_released", handleStreamUpdate);
-      eventSource.addEventListener("pi_deleted", handleStreamUpdate);
-      eventSource.addEventListener("database_cleared", handleStreamUpdate);
-    } catch (err) {
-      console.error("SSE connection error in ReportsView:", err);
-    }
-
-    if (!autoSync) {
-      return () => {
-        if (debounceTimer) clearTimeout(debounceTimer);
-        eventSource?.close();
-      };
-    }
+    if (!autoSync) return;
 
     const interval = setInterval(() => {
-      fetchReports(false);
+      if (!document.hidden) {
+        fetchReports(false);
+      }
     }, 60000);
 
     return () => {
-      if (debounceTimer) clearTimeout(debounceTimer);
-      eventSource?.close();
       clearInterval(interval);
     };
   }, [autoSync]);
@@ -841,23 +814,58 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     return true;
   };
 
+  // Pre-index items by piId and piNumber (non-empty keys only, preventing undefined === undefined cross-batch matches)
+  const itemsByPiKey = useMemo(() => {
+    const map = new Map<string, GlassItem[]>();
+    const items = reportData?.items || [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.piId) {
+        const k = String(item.piId).trim();
+        if (k) {
+          let list = map.get(k);
+          if (!list) { list = []; map.set(k, list); }
+          list.push(item);
+        }
+      }
+      if (item.piNumber) {
+        const k = String(item.piNumber).trim();
+        if (k && k !== String(item.piId || "").trim()) {
+          let list = map.get(k);
+          if (!list) { list = []; map.set(k, list); }
+          list.push(item);
+        }
+      }
+    }
+    return map;
+  }, [reportData?.items]);
+
   // 1. Filtered Proforma Invoices
   const filteredPis = useMemo(() => {
     if (!reportData?.pis) return [];
+    const getItemsForPi = (pi: PIMaster): GlassItem[] => {
+      const byId = pi.id ? itemsByPiKey.get(String(pi.id).trim()) || [] : [];
+      const byNum = pi.piNumber && String(pi.piNumber).trim() !== String(pi.id || "").trim()
+        ? itemsByPiKey.get(String(pi.piNumber).trim()) || []
+        : [];
+      if (byId.length === 0) return byNum;
+      if (byNum.length === 0) return byId;
+      const seen = new Set<string>();
+      const combined: GlassItem[] = [];
+      for (const it of byId) {
+        if (!seen.has(it.id)) { seen.add(it.id); combined.push(it); }
+      }
+      for (const it of byNum) {
+        if (!seen.has(it.id)) { seen.add(it.id); combined.push(it); }
+      }
+      return combined;
+    };
+
     return reportData.pis.filter((pi) => {
       if (searchQuery.trim()) {
         const trimmed = searchQuery.trim();
         const tokens = trimmed.split(/[\s,]+/).filter(Boolean);
-        const piItems = (reportData.items || []).filter(
-          (item) =>
-            item.piNumber === pi.piNumber ||
-            item.piId === pi.id ||
-            item.piNumber === pi.id ||
-            item.batchNo === pi.batchNo ||
-            (item as any).orderNo === pi.piNumber ||
-            (item as any).orderNo === (pi as any).orderNo ||
-            (item.batchNo && (pi as any).batchNo && item.batchNo === (pi as any).batchNo)
-        );
+        const piItems = getItemsForPi(pi);
         const matchesPhrase =
           matchStrictPi(pi, trimmed) ||
           piItems.some((item) => matchSingleQuery(item, trimmed));
@@ -874,15 +882,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       if (selectedFinish !== "all") {
         const piFinish = getItemFinish(pi as any) || pi.finish || pi.colorOrClear;
         if (piFinish && piFinish !== selectedFinish) {
-          const hasMatchingFinishItem = (reportData.items || []).some(
-            (item) =>
-              (item.piNumber === pi.piNumber ||
-                item.piId === pi.id ||
-                item.piNumber === pi.id ||
-                (item as any).orderNo === pi.piNumber ||
-                (item as any).orderNo === (pi as any).orderNo ||
-                (item.batchNo && (pi as any).batchNo && item.batchNo === (pi as any).batchNo)) &&
-              getItemFinish(item) === selectedFinish
+          const hasMatchingFinishItem = getItemsForPi(pi).some(
+            (item) => getItemFinish(item) === selectedFinish
           );
           if (!hasMatchingFinishItem) return false;
         }
@@ -892,7 +893,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       if (!isWithinDateRange(pi.createdAt)) return false;
       return true;
     });
-  }, [reportData?.pis, reportData?.items, searchQuery, selectedFinish, selectedCustomer, selectedStatus, selectedDateRange]);
+  }, [reportData?.pis, itemsByPiKey, searchQuery, selectedFinish, selectedCustomer, selectedStatus, selectedDateRange]);
 
   // 2. Filtered Glass Items
   const filteredItems = useMemo(() => {
