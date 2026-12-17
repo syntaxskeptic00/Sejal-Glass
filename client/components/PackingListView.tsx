@@ -1107,6 +1107,8 @@ const handleAssignRowsToRack = useCallback(
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || err.message || "Failed to assign unit to rack");
       }
+      const now = Date.now();
+      moveIds.forEach((id) => recentRackAssignedAtRef.current.set(id, now));
       scannerAudio.playSuccess();
       toast.success(
         customSuccessMsg || `Packed ${targetRows.length} unit(s) onto ${activeTargetRack}.`,
@@ -1218,6 +1220,7 @@ const handlePrint = () => {
    Strict Single-Sticker Scan: in one time only one sticker will scan!
    ───────────────────────────────────────────────────────────────────────────── */
 const isDirectScanningRef = useRef<boolean>(false);
+const recentRackAssignedAtRef = useRef<Map<string, number>>(new Map());
 
 const handleDirectScan = useCallback(
   async (rawBarcode: string) => {
@@ -1421,11 +1424,25 @@ const handleDirectScan = useCallback(
           return;
         }
 
-        // Already on the selected target rack
-        scannerAudio.playSuccess();
-        toast.info(
-          `POS ${matchedRackedRow.posNo} is already on ${selectedRack}. Click "Send to History" when ready to empty the rack.`,
-          { duration: 3000 }
+        // Already on the selected target rack: re-scanning sends the unit to Packing History & Finished Glass
+        const rowIds = matchedRackedRow.allItemIds || ([matchedRackedRow.primaryItem.id, matchedRackedRow.partnerItem?.id].filter(Boolean) as string[]);
+        const now = Date.now();
+        const justAssigned = rowIds.some((id) => {
+          const ts = recentRackAssignedAtRef.current.get(id);
+          return ts !== undefined && now - ts < 1500;
+        });
+        if (justAssigned) {
+          scannerAudio.playSuccess();
+          toast.info(
+            `POS ${matchedRackedRow.posNo} just packed onto ${selectedRack}. Scan again to send to History & Finished Glass.`,
+            { duration: 2000 }
+          );
+          return;
+        }
+
+        await handleSendUnitsToFinished(
+          [matchedRackedRow],
+          `✅ Scanned POS ${matchedRackedRow.posNo} from ${selectedRack} → Sent to Packing History & Finished Glass.`
         );
         return;
       }
@@ -1464,6 +1481,7 @@ const handleDirectScan = useCallback(
     getAuthHeaders,
     onRefresh,
     handleAssignRowsToRack,
+    handleSendUnitsToFinished,
     handleSelectRackLetter,
     handleSetRackSlot,
     buildUnitRowsFromItems,

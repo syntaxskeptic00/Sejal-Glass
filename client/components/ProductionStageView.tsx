@@ -3739,13 +3739,13 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                     stageRows
                       .filter((r) => selectedRowIds.includes(r.id))
                       .filter((r) => r.dguPairReady).length === 0
-                      ? "Cannot dispatch: none of the selected panes have matching Clear glass cut yet"
-                      : "Send ready paired DGU units to Dispatch"
+                      ? "Cannot advance: none of the selected panes have matching Clear glass cut yet"
+                      : "Assemble and send ready paired DGU units to IGU Packing List"
                   }
                 >
-                  <Truck className="w-3.5 h-3.5" />
+                  <Boxes className="w-3.5 h-3.5" />
                   <span>
-                    Send Selected to Dispatch (
+                    Send Selected to IGU Packing (
                     {
                       stageRows
                         .filter((r) => selectedRowIds.includes(r.id))
