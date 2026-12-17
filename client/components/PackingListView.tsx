@@ -254,6 +254,7 @@ export const PackingListView: React.FC<PackingListViewProps> = ({
   };
 
   const [searchTerm, setSearchTerm] = useState<string>("");
+  const [posSearchTerm, setPosSearchTerm] = useState<string>("");
   const [selectedCustomerFilter, setSelectedCustomerFilter] = useState<string>("ALL");
   const [loading, setLoading] = useState<boolean>(false);
 
@@ -887,6 +888,39 @@ export const PackingListView: React.FC<PackingListViewProps> = ({
         return false;
       }
 
+      // Position-only search filter
+      if (posSearchTerm.trim()) {
+        const posQ = posSearchTerm
+          .trim()
+          .toLowerCase()
+          .replace(/^pos\s*#?\s*/i, "")
+          .replace(/^#/, "")
+          .trim();
+        if (posQ) {
+          const rowPositions = [
+            row.posNo,
+            row.primaryItem?.posNo,
+            row.partnerItem?.posNo,
+            ...(row.partnerItems ? row.partnerItems.map((pt) => pt.posNo) : []),
+          ]
+            .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
+            .map((v) => String(v).trim().toLowerCase());
+
+          const isNumericPos = /^\d+$/.test(posQ);
+          const posQNoZero = posQ.replace(/^0+/, "") || "0";
+          const matchesPos = rowPositions.some((p) => {
+            if (isNumericPos) {
+              const pNoZero = p.replace(/^0+/, "") || "0";
+              return p === posQ || pNoZero === posQNoZero;
+            }
+            return p.includes(posQ);
+          });
+          if (!matchesPos) {
+            return false;
+          }
+        }
+      }
+
       // Search filter
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase().trim();
@@ -915,7 +949,7 @@ export const PackingListView: React.FC<PackingListViewProps> = ({
 
       return true;
     });
-  }, [activeSourceRows, selectedRack, selectedPrintSlot, selectedCustomerFilter, searchTerm]);
+  }, [activeSourceRows, selectedRack, selectedPrintSlot, selectedCustomerFilter, searchTerm, posSearchTerm]);
 
   // Totals for current displayed rows
   const totalQty = useMemo(() => displayedRows.reduce((acc, curr) => acc + (curr.qty || 1), 0), [displayedRows]);
@@ -1925,6 +1959,36 @@ return (
           )}
         </div>
 
+        {/* Position-Only Search Bar */}
+        <div className="relative w-36 sm:w-44 shrink-0">
+          <span className="text-xs font-black text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 select-none">
+            POS
+          </span>
+          <Input
+            value={posSearchTerm}
+            onChange={(e) => setPosSearchTerm(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                e.currentTarget.blur();
+              }
+            }}
+            placeholder="e.g. 1, 17..."
+            aria-label="Search by Position"
+            className="pl-11 pr-7 h-9 text-xs font-bold bg-slate-50/70 border-slate-200 rounded-xl focus:bg-white"
+          />
+          {posSearchTerm && (
+            <button
+              type="button"
+              onClick={() => setPosSearchTerm("")}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
+              title="Clear position search"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
         {/* Client Filter Dropdown */}
         {availableCustomers.length > 0 && (
           <div className="flex items-center gap-1.5 bg-slate-100/90 px-2.5 py-1 rounded-xl border border-slate-200 text-xs shrink-0">
@@ -2590,18 +2654,19 @@ return (
               {`No units on ${selectedRack}${selectedPrintSlot !== "ALL" ? ` (Rack ${selectedPrintSlot})` : ""}`}
             </h4>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              {searchTerm || selectedCustomerFilter !== "ALL"
+              {searchTerm || posSearchTerm || selectedCustomerFilter !== "ALL"
                 ? "No items match your active search or client filter. Try clearing the filter."
                 : `Units scanned or manually sent from ${type === "IGU" ? "DGU Assembly" : "Lamination Line"} will appear directly on their allocated rack here. You can also scan a sticker barcode above to move units onto ${selectedRack}.`}
             </p>
           </div>
-          {(searchTerm || selectedCustomerFilter !== "ALL") && (
+          {(searchTerm || posSearchTerm || selectedCustomerFilter !== "ALL") && (
             <Button
               type="button"
               size="sm"
               variant="outline"
               onClick={() => {
                 setSearchTerm("");
+                setPosSearchTerm("");
                 setSelectedCustomerFilter("ALL");
               }}
               className="text-xs font-bold"
