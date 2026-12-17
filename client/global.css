@@ -275,7 +275,9 @@ div[class*="overflow-x-auto"]:hover::-webkit-scrollbar-thumb {
   #printable-rack-barcode,
   #printable-rack-barcode *,
   #printable-batch-details,
-  #printable-batch-details * {
+  #printable-batch-details *,
+  #printable-finished-dispatch,
+  #printable-finished-dispatch * {
     visibility: visible !important;
   }
 
@@ -302,6 +304,21 @@ div[class*="overflow-x-auto"]:hover::-webkit-scrollbar-thumb {
 
   /* When printing normal reports, hide rack barcode container */
   body:not(.printing-rack-barcode) #printable-rack-barcode {
+    display: none !important;
+  }
+
+  /* When printing Finished / Dispatch slip, suppress packing/history/rack containers */
+  body.printing-finished-dispatch #printable-packing-list,
+  body.printing-finished-dispatch #printable-packing-list *,
+  body.printing-finished-dispatch #printable-history-manifest,
+  body.printing-finished-dispatch #printable-history-manifest *,
+  body.printing-finished-dispatch #printable-rack-barcode,
+  body.printing-finished-dispatch #printable-rack-barcode * {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  body:not(.printing-finished-dispatch) #printable-finished-dispatch {
     display: none !important;
   }
 

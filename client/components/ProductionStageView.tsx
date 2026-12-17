@@ -57,6 +57,7 @@ import {
   Clock,
   GripVertical,
   MousePointer,
+  Printer,
   Truck,
   Building2,
   Briefcase,
@@ -1104,8 +1105,37 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
     });
   };
 
-  const handleConfirmDispatch = async () => {
+  // Printable Finished / Dispatch Slip state
+  const [printFinishedData, setPrintFinishedData] = useState<{
+    title: string;
+    dispatchNoteNo?: string;
+    printedAt: string;
+    rows: StageRowItem[];
+  } | null>(null);
+
+  const triggerPrintFinished = (rowsToPrint: StageRowItem[], title: string, dispatchNoteNo?: string) => {
+    if (!rowsToPrint || rowsToPrint.length === 0) {
+      toast.warning("No finished glass units to print.");
+      return;
+    }
+    setPrintFinishedData({
+      title,
+      dispatchNoteNo,
+      printedAt: `${formatPlatformDate(new Date())} ${formatPlatformTime(new Date())}`,
+      rows: rowsToPrint,
+    });
+    document.body.classList.add("printing-finished-dispatch");
+    setTimeout(() => {
+      window.print();
+      setTimeout(() => {
+        document.body.classList.remove("printing-finished-dispatch");
+      }, 500);
+    }, 150);
+  };
+
+  const handleConfirmDispatch = async (shouldPrintAfter: boolean = false) => {
     if (!dispatchDialog.rows || dispatchDialog.rows.length === 0) return;
+    const rowsSnapshot = [...dispatchDialog.rows];
 
     setDispatchDialog((prev) => ({ ...prev, loading: true }));
     try {
@@ -1159,6 +1189,10 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
 
       setDispatchDialog((prev) => ({ ...prev, open: false, loading: false, rows: [] }));
       setSelectedRowIds([]);
+
+      if (shouldPrintAfter) {
+        triggerPrintFinished(rowsSnapshot, "DISPATCH SLIP", finalNoteNo);
+      }
 
       if (onRefresh) {
         onRefresh();
@@ -3820,6 +3854,28 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                   <Button
                     type="button"
                     size="sm"
+                    onClick={() => {
+                      const selectedRows = stageRows.filter((r) => selectedRowIds.includes(r.id));
+                      const rowsToPrint = selectedRows.length > 0 ? selectedRows : displayedRows;
+                      triggerPrintFinished(
+                        rowsToPrint,
+                        selectedRows.length > 0 ? "FINISHED GLASS (SELECTED)" : "FINISHED GLASS MANIFEST"
+                      );
+                    }}
+                    disabled={displayedRows.length === 0}
+                    className="bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs h-9 px-3.5 gap-1.5 rounded-xl shadow-lg transition-all cursor-pointer shrink-0"
+                    title={selectedRowIds.length > 0 ? `Print ${selectedRowIds.length} selected finished unit(s)` : "Print all displayed finished glass units"}
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>
+                      {selectedRowIds.length > 0
+                        ? `Print Selected (${stageRows.filter((r) => selectedRowIds.includes(r.id)).length})`
+                        : "Print Finished List"}
+                    </span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
                     onClick={() => onNavigateTab ? onNavigateTab("dispatched-history") : undefined}
                     className="bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-extrabold text-xs h-9 px-3.5 gap-1.5 rounded-xl shadow-lg transition-all cursor-pointer shrink-0"
                     title="View complete historical archive of all dispatched glass items and units"
@@ -5775,7 +5831,7 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
             </div>
           </div>
 
-          <DialogFooter className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
+          <DialogFooter className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 flex-wrap">
             <Button
               type="button"
               variant="outline"
@@ -5785,15 +5841,38 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
             >
               Cancel
             </Button>
-            <Button
-              type="button"
-              disabled={dispatchDialog.loading}
-              onClick={handleConfirmDispatch}
-              className="text-xs font-black bg-gradient-to-r from-emerald-500 to-emerald-700 hover:bg-emerald-700 text-white gap-2 px-5 h-9 rounded-xl shadow-lg cursor-pointer"
-            >
-              <Truck className="w-4 h-4" />
-              <span>{dispatchDialog.loading ? "Dispatching..." : `Confirm & Dispatch (${dispatchDialog.rows.length} Units)`}</span>
-            </Button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={dispatchDialog.loading || dispatchDialog.rows.length === 0}
+                onClick={() =>
+                  triggerPrintFinished(dispatchDialog.rows, "DISPATCH SLIP", dispatchDialog.dispatchNoteNo)
+                }
+                className="text-xs font-bold text-slate-800 border-slate-300 hover:bg-slate-100 gap-1.5 h-9 px-3.5 rounded-xl cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Slip</span>
+              </Button>
+              <Button
+                type="button"
+                disabled={dispatchDialog.loading}
+                onClick={() => handleConfirmDispatch(false)}
+                className="text-xs font-black bg-gradient-to-r from-emerald-500 to-emerald-700 hover:bg-emerald-700 text-white gap-1.5 px-4 h-9 rounded-xl shadow-lg cursor-pointer"
+              >
+                <Truck className="w-4 h-4" />
+                <span>{dispatchDialog.loading ? "Dispatching..." : `Confirm & Dispatch (${dispatchDialog.rows.length} Units)`}</span>
+              </Button>
+              <Button
+                type="button"
+                disabled={dispatchDialog.loading}
+                onClick={() => handleConfirmDispatch(true)}
+                className="text-xs font-black bg-slate-900 hover:bg-slate-800 text-white gap-1.5 px-4 h-9 rounded-xl shadow-lg cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>{dispatchDialog.loading ? "Dispatching..." : "Dispatch & Print"}</span>
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -6031,6 +6110,71 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Printable Finished Glass / Dispatch Slip (Hidden on screen, visible only during print) */}
+      {printFinishedData && (
+        <div id="printable-finished-dispatch" className="hidden print:block p-4 text-black bg-white">
+          <div className="flex items-start justify-between border-b-2 border-black pb-3 mb-3">
+            <div>
+              <h1 className="text-lg font-black tracking-tight uppercase">
+                SEJAL GLASS — {printFinishedData.title}
+              </h1>
+              <p className="text-[11px] font-semibold text-slate-700">
+                Printed: {printFinishedData.printedAt} • Operator: {effectiveOperator}
+                {printFinishedData.dispatchNoteNo ? ` • Dispatch Note: ${printFinishedData.dispatchNoteNo}` : ""}
+              </p>
+            </div>
+            <div className="text-right text-xs font-bold">
+              <div>Total Units: {printFinishedData.rows.length}</div>
+              <div>
+                Total Area: {printFinishedData.rows.reduce((acc, r) => acc + (r.effectiveSqm || 0), 0).toFixed(2)} m²
+              </div>
+            </div>
+          </div>
+
+          <table className="w-full border-collapse text-[10px]">
+            <thead>
+              <tr className="border-b-2 border-black bg-slate-100 text-left">
+                <th className="py-1.5 px-1.5 border border-slate-400">#</th>
+                <th className="py-1.5 px-1.5 border border-slate-400">Customer</th>
+                <th className="py-1.5 px-1.5 border border-slate-400">PI / Batch</th>
+                <th className="py-1.5 px-1.5 border border-slate-400">POS</th>
+                <th className="py-1.5 px-1.5 border border-slate-400">Barcode</th>
+                <th className="py-1.5 px-1.5 border border-slate-400">Size (mm)</th>
+                <th className="py-1.5 px-1.5 border border-slate-400">Glass Spec</th>
+                <th className="py-1.5 px-1.5 border border-slate-400">Type</th>
+                <th className="py-1.5 px-1.5 border border-slate-400 text-right">Area (m²)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {printFinishedData.rows.map((row, idx) => (
+                <tr key={row.id || idx} className="border-b border-slate-300">
+                  <td className="py-1 px-1.5 border border-slate-300 font-mono">{idx + 1}</td>
+                  <td className="py-1 px-1.5 border border-slate-300 font-semibold">{row.item.customerName || "—"}</td>
+                  <td className="py-1 px-1.5 border border-slate-300 font-mono">
+                    {row.item.piNumber || row.item.orderNo || "—"}
+                    {row.item.batchNo ? ` / ${formatBatchNumber(row.item.batchNo)}` : ""}
+                  </td>
+                  <td className="py-1 px-1.5 border border-slate-300 font-mono font-bold">
+                    {row.item.posNo || row.item.srNo || "—"}
+                  </td>
+                  <td className="py-1 px-1.5 border border-slate-300 font-mono">
+                    {row.displayBarcode || row.item.barcode || row.item.serialNumber}
+                  </td>
+                  <td className="py-1 px-1.5 border border-slate-300 font-mono">
+                    {row.item.width} × {row.item.height}
+                  </td>
+                  <td className="py-1 px-1.5 border border-slate-300">{row.item.glassType || "—"}</td>
+                  <td className="py-1 px-1.5 border border-slate-300">{row.glassCategory || "Monolithic"}</td>
+                  <td className="py-1 px-1.5 border border-slate-300 font-mono text-right">
+                    {(row.effectiveSqm || 0).toFixed(2)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 };
