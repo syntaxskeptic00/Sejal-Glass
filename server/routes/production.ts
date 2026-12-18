@@ -987,49 +987,102 @@ export const handleAdvanceStage: RequestHandler = (req, res) => {
     delete (uItem as any).isReworking;
     delete (uItem as any).isRejected;
     (uItem as any).reworkResolved = true;
-
-    const uSerial = uItem.serialNumber;
-    const uBarcode = uItem.barcode;
-
-    reworkDatabase.forEach((rw) => {
-      if ((rw.serialNumber === uSerial || (uBarcode && rw.barcode === uBarcode)) && !rw.resolved) {
-        rw.resolved = true;
-        rw.status = "Completed";
-        rw.resolvedAt = new Date().toISOString();
-      }
-    });
-
-    rejectDatabase.forEach((rej) => {
-      if ((rej.serialNumber === uSerial || (uBarcode && rej.barcode === uBarcode)) && !rej.resolved) {
-        rej.resolved = true;
-        rej.status = "Resolved";
-        rej.resolvedAt = new Date().toISOString();
-      }
-    });
   });
 
-  // Update PI completion status across all batches
-  for (const pi of piDatabase) {
+  // Resolve any open rework/reject records for updated items in a single pass
+  if (reworkDatabase.length > 0 || rejectDatabase.length > 0) {
+    const updatedSerials = new Set(updatedItems.map((u) => u.serialNumber).filter(Boolean));
+    const updatedBarcodes = new Set(updatedItems.map((u) => u.barcode).filter(Boolean));
+    const nowIso = new Date().toISOString();
+
+    for (const rw of reworkDatabase) {
+      if (!rw.resolved && (updatedSerials.has(rw.serialNumber) || (rw.barcode && updatedBarcodes.has(rw.barcode)))) {
+        rw.resolved = true;
+        rw.status = "Completed";
+        rw.resolvedAt = nowIso;
+      }
+    }
+    for (const rej of rejectDatabase) {
+      if (!rej.resolved && (updatedSerials.has(rej.serialNumber) || (rej.barcode && updatedBarcodes.has(rej.barcode)))) {
+        rej.resolved = true;
+        rej.status = "Resolved";
+        rej.resolvedAt = nowIso;
+      }
+    }
+  }
+
+  // Update PI completion status only for batches touched by updatedItems in a single O(N) pass
+  const touchedPiKeys = new Set<string>();
+  for (const u of updatedItems) {
+    for (const raw of [u.piId, u.piNumber, u.batchNo, u.sfoNo]) {
+      if (raw) {
+        const s = String(raw);
+        touchedPiKeys.add(s);
+        touchedPiKeys.add(s.replace(/^STK-/i, ""));
+      }
+    }
+  }
+
+  const touchedPis = piDatabase.filter((pi) => {
     const cleanId = (pi.id || "").replace(/^STK-/i, "");
     const cleanPiNo = (pi.piNumber || "").replace(/^STK-/i, "");
-    const piItems = glassItemsDatabase.filter(
-      (i) =>
-        i.piId === pi.id ||
-        i.piNumber === pi.piNumber ||
-        i.piId === cleanId ||
-        i.piNumber === cleanPiNo ||
-        i.batchNo === cleanPiNo ||
-        i.batchNo === pi.piNumber ||
-        (i.sfoNo && (i.sfoNo === pi.piNumber || i.sfoNo === cleanPiNo))
+    return (
+      (pi.id && touchedPiKeys.has(pi.id)) ||
+      (pi.piNumber && touchedPiKeys.has(pi.piNumber)) ||
+      (cleanId && touchedPiKeys.has(cleanId)) ||
+      (cleanPiNo && touchedPiKeys.has(cleanPiNo))
     );
-    if (piItems.length === 0) continue;
+  });
+
+  if (touchedPis.length > 0) {
+    const piStats = new Map<string, { total: number; completed: number; started: boolean }>();
+    const piMatchKeys = touchedPis.map((pi) => ({
+      pi,
+      cleanId: (pi.id || "").replace(/^STK-/i, ""),
+      cleanPiNo: (pi.piNumber || "").replace(/^STK-/i, ""),
+    }));
     const isPackingServerItem = (i: any) => isPackingIguServerItem(i) || isPackingLamiServerItem(i);
-    const completedCount = piItems.filter((i) => (i.currentStage === "Finished" || i.currentStage === "Dispatched" || i.isDispatched || i.status === "Completed") && i.status !== "Rejected" && !isPackingServerItem(i)).length;
-    pi.completedItemsCount = completedCount;
-    if (completedCount >= piItems.length && piItems.length > 0) {
-      pi.status = "Completed";
-    } else if (completedCount > 0 || piItems.some((i) => i.currentStage !== "Cutting" || i.completedStages?.length || isPackingServerItem(i))) {
-      pi.status = "In Production";
+
+    for (const item of glassItemsDatabase) {
+      for (const { pi, cleanId, cleanPiNo } of piMatchKeys) {
+        const belongs =
+          item.piId === pi.id ||
+          item.piNumber === pi.piNumber ||
+          item.piId === cleanId ||
+          item.piNumber === cleanPiNo ||
+          item.batchNo === cleanPiNo ||
+          item.batchNo === pi.piNumber ||
+          (item.sfoNo && (item.sfoNo === pi.piNumber || item.sfoNo === cleanPiNo));
+        if (!belongs) continue;
+
+        let st = piStats.get(pi.id);
+        if (!st) {
+          st = { total: 0, completed: 0, started: false };
+          piStats.set(pi.id, st);
+        }
+        st.total++;
+        if (
+          (item.currentStage === "Finished" || item.currentStage === "Dispatched" || item.isDispatched || item.status === "Completed") &&
+          item.status !== "Rejected" &&
+          !isPackingServerItem(item)
+        ) {
+          st.completed++;
+        }
+        if (item.currentStage !== "Cutting" || item.completedStages?.length || isPackingServerItem(item)) {
+          st.started = true;
+        }
+      }
+    }
+
+    for (const pi of touchedPis) {
+      const st = piStats.get(pi.id);
+      if (!st || st.total === 0) continue;
+      pi.completedItemsCount = st.completed;
+      if (st.completed >= st.total) {
+        pi.status = "Completed";
+      } else if (st.completed > 0 || st.started) {
+        pi.status = "In Production";
+      }
     }
   }
 

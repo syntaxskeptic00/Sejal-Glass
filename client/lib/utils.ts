@@ -613,10 +613,7 @@ export function countPackingUnits(itemList: any[], type: "IGU" | "LAMI"): number
 
     if (matchingClears.length === 0) {
       matchingClears = dlguClear.filter(
-        (clr) =>
-          !usedClearIds.has(clr.id) &&
-          ((clr.posNo && col.posNo && String(clr.posNo).trim() === String(col.posNo).trim()) ||
-            (clr.width === col.width && clr.height === col.height))
+        (clr) => !usedClearIds.has(clr.id) && isDguStickerPairMatch(col, clr)
       ).slice(0, 2);
     }
     matchingClears.forEach((clr) => usedClearIds.add(clr.id));
@@ -635,10 +632,7 @@ export function countPackingUnits(itemList: any[], type: "IGU" | "LAMI"): number
 
     if (!partner) {
       partner = dguClear.find(
-        (clr) =>
-          !usedClearIds.has(clr.id) &&
-          ((clr.posNo && col.posNo && String(clr.posNo).trim() === String(col.posNo).trim()) ||
-            (clr.width === col.width && clr.height === col.height))
+        (clr) => !usedClearIds.has(clr.id) && isDguStickerPairMatch(col, clr)
       );
     }
 

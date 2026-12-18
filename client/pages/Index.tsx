@@ -1165,6 +1165,30 @@ export default function Index() {
         idsToAdvance.forEach((id) => recentLocalScansRef.current.set(id, Date.now()));
         serialsToAdvance.forEach((s) => recentLocalScansRef.current.set(s, Date.now()));
 
+        // Instant 0ms audio + toast feedback so rapid floor scanning never stalls waiting on network
+        const posDisplay = matchedItem.posNo ? `POS ${matchedItem.posNo}` : (matchedItem.itemCode || "Glass Unit");
+        const nextStageDest =
+          nextStage === "Finished"
+            ? (allocatedRack || (goesToPackingQueue ? (isLaminatedGlass(matchedItem) && !isDguGlass(matchedItem) && !isDlguGlass(matchedItem) ? "Auto Clave (Pending Rack)" : "Packing IGU (Pending Rack)") : "Finished Glass"))
+            : nextStage;
+        if (partnerToPair) {
+          scannerAudio.playPairSuccess();
+          toast.success(
+            `Paired and advanced 1 unit (${posDisplay}) to ${nextStageDest}.`,
+            { id: "stage-advance" }
+          );
+        } else {
+          if (matchedItem.glassCategory === "DGU" || isDguGlass(matchedItem)) {
+            scannerAudio.playPairSuccess();
+          } else {
+            scannerAudio.playSuccess();
+          }
+          toast.success(
+            `Advanced 1 unit (${posDisplay}) to ${nextStageDest}.`,
+            { id: "stage-advance" }
+          );
+        }
+
         const res = await fetch("/api/production/stage-complete", {
           method: "POST",
           headers: {
@@ -1189,33 +1213,14 @@ export default function Index() {
 
         if (res.ok) {
           const data = await res.json().catch(() => ({}));
-          const posDisplay = matchedItem.posNo ? `POS ${matchedItem.posNo}` : (matchedItem.itemCode || "Glass Unit");
-          const nextStageDest =
-            nextStage === "Finished"
-              ? (allocatedRack || (goesToPackingQueue ? (isLaminatedGlass(matchedItem) && !isDguGlass(matchedItem) && !isDlguGlass(matchedItem) ? "Auto Clave (Pending Rack)" : "Packing IGU (Pending Rack)") : "Finished Glass"))
-              : nextStage;
-          if (partnerToPair) {
-            scannerAudio.playPairSuccess();
-            toast.success(
-              data.message || `Paired and advanced 1 unit (${posDisplay}) to ${nextStageDest}.`,
-              { id: "stage-advance" }
-            );
-          } else {
-            if (matchedItem.glassCategory === "DGU" || isDguGlass(matchedItem)) {
-              scannerAudio.playPairSuccess();
-            } else {
-              scannerAudio.playSuccess();
-            }
-            toast.success(
-              data.message || `Advanced 1 unit (${posDisplay}) to ${nextStageDest}.`,
-              { id: "stage-advance" }
-            );
+          if (data.message) {
+            toast.success(data.message, { id: "stage-advance" });
           }
           fetchData(true);
         } else {
           const err = await res.json().catch(() => ({}));
           scannerAudio.playWarning();
-          toast.warning(err.message || `Could not advance POS ${matchedItem.posNo || matchedItem.itemCode}`);
+          toast.warning(err.message || `Could not advance POS ${matchedItem.posNo || matchedItem.itemCode}`, { id: "stage-advance" });
           fetchData(true);
         }
       } catch (err: any) {
@@ -1930,6 +1935,7 @@ export default function Index() {
       items.filter(
         (i) =>
           isItemInFinishedStage(i) &&
+          (isLaminatedGlass(i) || (i as any).glassCategory === "Lamination") &&
           !isDguGlass(i) &&
           !isDlguGlass(i) &&
           (i as any).glassCategory !== "DGU" &&
@@ -1937,7 +1943,17 @@ export default function Index() {
       ),
       "LAMI"
     );
-    const packedFinishedUnits = finishedIguUnits + finishedLamiUnits;
+    const finishedMonoUnits = items.filter(
+      (i) =>
+        isItemInFinishedStage(i) &&
+        !isLaminatedGlass(i) &&
+        (i as any).glassCategory !== "Lamination" &&
+        !isDguGlass(i) &&
+        !isDlguGlass(i) &&
+        (i as any).glassCategory !== "DGU" &&
+        (i as any).glassCategory !== "DLGU"
+    ).length;
+    const packedFinishedUnits = finishedIguUnits + finishedLamiUnits + finishedMonoUnits;
     const totalCompletedPcs = items
       .filter((i) => i.status !== "Rejected" && !(i as any).isRejected && isItemCompleted(i))
       .reduce((acc, curr) => acc + (curr.qty || 1), 0);
