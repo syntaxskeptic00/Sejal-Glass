@@ -5667,10 +5667,6 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                                     {customer.totalUnits}{" "}
                                     {(stage === "DGU" ||
                                       stage === "Lamination" ||
-                                      customer.categories.has("DGU") ||
-                                      customer.categories.has("DLGU") ||
-                                      customer.categories.has("Lamination") ||
-                                      customer.categories.has("Laminated") ||
                                       (stage === "Finished" &&
                                         (customer.categories.has("DGU") ||
                                           customer.categories.has("DLGU") ||

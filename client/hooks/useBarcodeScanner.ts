@@ -113,10 +113,11 @@ function handleGlobalKeyDown(e: KeyboardEvent) {
     clearTimeout(burstFlushTimer);
     burstFlushTimer = null;
   }
-  resetTimer = setTimeout(clearScanBuffers, 1000);
+  resetTimer = setTimeout(clearScanBuffers, 1200);
 
   // Handle Enter or Tab (Scanner gun termination suffix)
-  if (e.key === "Enter" || e.key === "Tab") {
+  const isEnterKey = e.key === "Enter" || e.code === "Enter" || e.code === "NumpadEnter" || e.keyCode === 13;
+  if (isEnterKey || e.key === "Tab") {
     const rawCandidate = globalBuffer.trim();
     const candidate = cleanScannedBarcode(rawCandidate);
     const wasBurst = isScannerBurst && charCountBurst >= 3;

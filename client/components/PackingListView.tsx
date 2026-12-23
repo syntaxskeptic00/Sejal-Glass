@@ -230,7 +230,7 @@ export const PackingListView: React.FC<PackingListViewProps> = ({
 
   const handleSetRackSlot = (val: string) => {
     let cleaned = val.replace(/[^a-zA-Z0-9-]/g, "");
-    if (cleaned.startsWith("101262")) {
+    if (/^\d{10,}$/.test(cleaned) || parseRackBarcode(cleaned).isRack) {
       return;
     }
     cleaned = cleaned.slice(0, 20);
@@ -259,6 +259,8 @@ export const PackingListView: React.FC<PackingListViewProps> = ({
   const [loading, setLoading] = useState<boolean>(false);
 
   const rackSlotInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const posSearchInputRef = useRef<HTMLInputElement>(null);
   const [selectedPrintSlot, setSelectedPrintSlot] = useState<string>("ALL");
   const [viewTab, setViewTab] = useState<"pending" | "on_rack" | "history">("on_rack");
 
@@ -454,6 +456,26 @@ export const PackingListView: React.FC<PackingListViewProps> = ({
         const dlguColour = dlguItems.filter((i) => getItemFinish(i) === "Colour");
         const dlguClear = dlguItems.filter((i) => getItemFinish(i) !== "Colour");
 
+        const isSameIguOrder = (a: GlassItem, b: GlassItem): boolean => {
+          const custA = String(a.customerName || (a as any).customer || (a as any).clientName || "").trim().toLowerCase();
+          const custB = String(b.customerName || (b as any).customer || (b as any).clientName || "").trim().toLowerCase();
+          if (custA && custB && custA !== custB) return false;
+          const ordA = String(a.orderNo || "").trim().toLowerCase();
+          const ordB = String(b.orderNo || "").trim().toLowerCase();
+          if (ordA && ordB) return ordA === ordB;
+          const obA = String(a.obNo || "").trim().toLowerCase();
+          const obB = String(b.obNo || "").trim().toLowerCase();
+          if (obA && obB) return obA === obB;
+          const piA = String(a.piNumber || "").replace(/^STK-/i, "").trim().toLowerCase();
+          const piB = String(b.piNumber || "").replace(/^STK-/i, "").trim().toLowerCase();
+          if (piA && piB) return piA === piB;
+          const batchA = String(a.batchNo || "").trim().toLowerCase();
+          const batchB = String(b.batchNo || "").trim().toLowerCase();
+          if (batchA && batchB) return batchA === batchB;
+          if (a.piId && b.piId) return a.piId === b.piId;
+          return false;
+        };
+
         dlguColour.forEach((col) => {
           const colDguPairId = (col as any).dguPairId;
           let matchingClears = colDguPairId
@@ -466,6 +488,7 @@ export const PackingListView: React.FC<PackingListViewProps> = ({
             matchingClears = dlguClear.filter(
               (clr) =>
                 !usedClearIds.has(clr.id) &&
+                isSameIguOrder(col, clr) &&
                 ((clr.posNo && col.posNo && String(clr.posNo).trim() === String(col.posNo).trim()) ||
                   (clr.width === col.width && clr.height === col.height))
             ).slice(0, 2);
@@ -546,6 +569,7 @@ export const PackingListView: React.FC<PackingListViewProps> = ({
             partner = dguClear.find(
               (clr) =>
                 !usedClearIds.has(clr.id) &&
+                isSameIguOrder(col, clr) &&
                 ((clr.posNo && col.posNo && String(clr.posNo).trim() === String(col.posNo).trim()) ||
                   (clr.width === col.width && clr.height === col.height))
             );
@@ -1276,15 +1300,25 @@ const handleDirectScan = useCallback(
       if (rackMatch.isRack && rackMatch.rackLetter) {
         scannerAudio.playSuccess();
         const targetLetter = rackMatch.rackLetter;
+        const targetSlot = (rackMatch.rackSlot || "").trim();
         handleSelectRackLetter(targetLetter);
+        if (targetSlot) {
+          setRackSlots((prev) => ({ ...prev, [targetLetter]: targetSlot }));
+          try {
+            localStorage.setItem(`sejal_finished_packing_rack_slot_${targetLetter}`, targetSlot);
+            localStorage.setItem("sejal_finished_packing_rack_slot", targetSlot);
+            localStorage.setItem("sejal_finished_packing_rack", `${targetLetter} - ${targetSlot}`);
+          } catch { }
+        }
+        setRackBarcodeModalOpen(false);
         setViewTab("on_rack");
         setSelectedPrintSlot("ALL");
 
-        const activeSlot = (rackSlots[targetLetter] || "").trim();
+        const activeSlot = targetSlot || (rackSlots[targetLetter] || "").trim();
         const countOnRack = unitRows.filter((r) => r.rackNo === targetLetter).length;
 
         toast.success(
-          `🎯 TARGET RACK CHANGED TO ${targetLetter.toUpperCase()}! Now scan glass stickers to pack onto ${targetLetter} (${countOnRack} units currently on rack).`,
+          `🎯 TARGET RACK CHANGED TO ${targetLetter.toUpperCase()}${activeSlot ? ` - ${activeSlot}` : ""}! Now scan glass stickers to pack onto ${targetLetter} (${countOnRack} units currently on rack).`,
           { id: "rack-select", duration: 4000 }
         );
         return;
@@ -1295,7 +1329,14 @@ const handleDirectScan = useCallback(
 
       // Direct identifier matcher (serial, barcode, id, qrId) so heuristic POS/Order fallbacks never shadow an exact sticker
       const doesRowMatchDirect = (row: PackingUnitRow) => {
-        if (row.allSerials && row.allSerials.some((s) => s.toUpperCase() === cleanUpper || s.toLowerCase() === cleanLower)) {
+        if (
+          row.allSerials &&
+          row.allSerials.some((s) => {
+            if (!s) return false;
+            const sStr = String(s);
+            return sStr.toUpperCase() === cleanUpper || sStr.toLowerCase() === cleanLower;
+          })
+        ) {
           return true;
         }
         if (row.displayBarcode && cleanScannedBarcode(row.displayBarcode).toUpperCase() === cleanUpper) {
@@ -1493,6 +1534,9 @@ const handleDirectScan = useCallback(
         scannerAudio.playError();
         toast.error(`Barcode "${clean}" not recognized in Pending queue or on any active rack.`);
       }
+    } catch (err: any) {
+      scannerAudio.playError();
+      toast.error(err?.message || `Error processing scan "${clean}"`);
     } finally {
       clearTimeout(safetyUnlockTimer);
       isDirectScanningRef.current = false;
@@ -1524,11 +1568,17 @@ const handleDirectScan = useCallback(
 
 useBarcodeScanner({
   onScan: (barcode) => {
+    if (searchInputRef.current && document.activeElement === searchInputRef.current) {
+      setSearchTerm("");
+    }
+    if (posSearchInputRef.current && document.activeElement === posSearchInputRef.current) {
+      setPosSearchTerm("");
+    }
     handleDirectScan(barcode);
   },
   enabled: true,
   priority: 10,
-  ignoreWhenInputFocused: false,
+  ignoreWhenInputFocused: true,
   maxIntervalMs: 350,
   duplicateCooldownMs: 400,
 });
@@ -1934,6 +1984,7 @@ return (
         <div className="relative flex-1 min-w-[260px]">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <Input
+            ref={searchInputRef}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             onKeyDown={(e) => {
@@ -1965,6 +2016,7 @@ return (
             POS
           </span>
           <Input
+            ref={posSearchInputRef}
             value={posSearchTerm}
             onChange={(e) => setPosSearchTerm(e.target.value)}
             onKeyDown={(e) => {

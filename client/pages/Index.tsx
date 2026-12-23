@@ -62,7 +62,8 @@ import {
   Globe,
   MapPin,
   Settings,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Camera
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -77,7 +78,8 @@ import { useAuth } from "@/context/AuthContext";
 import { formatBatchNumber, formatPlatformDate, formatPlatformTime, getItemFinish, isDguGlass, isLaminatedGlass, isDlguGlass, isDispatchedItem, calculateAssembledUnits, countPackingUnits, parseRackInfo, isPackingIguItem, isPackingLamiItem, isItemInPackingStage, isItemInFinishedStage, isItemCompleted, getAllocatedPackingRack, getActivePackingShift } from "@/lib/utils";
 import { exportStageWipToExcel, exportBatchProgressMatrixToExcel } from "@/lib/excelExport";
 
-import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
+import { useBarcodeScanner, simulateBarcodeScan } from "@/hooks/useBarcodeScanner";
+import { CameraBarcodeModal } from "@/components/CameraBarcodeModal";
 import { scannerAudio } from "@/lib/audioBeep";
 import { findBestMatchingItem, cleanScannedBarcode, evaluateScanStatus } from "@/lib/barcode";
 import { parseRackBarcode, formatRackBarcode } from "@shared/barcodeConfig";
@@ -337,6 +339,7 @@ export default function Index() {
   const [selectedPdfFilter, setSelectedPdfFilter] = useState<string>("ALL");
   const [manualPIModalOpen, setManualPIModalOpen] = useState(false);
   const [scanModalOpen, setScanModalOpen] = useState(false);
+  const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
   const [scanInitialCode, setScanInitialCode] = useState<string>("");
   const [autoAdvanceMode, setAutoAdvanceMode] = useState<boolean>(() => {
     try {
@@ -909,7 +912,7 @@ export default function Index() {
           piModalOpen ||
           uploadedPdfsModalOpen ||
           rejectReworkModalOpen ||
-          (typeof document !== "undefined" && Boolean(document.querySelector('[role="dialog"]')))
+          (typeof document !== "undefined" && Boolean(document.querySelector('[role="dialog"]:not([data-camera-scanner="true"])')))
         ) {
           return;
         }
@@ -3568,7 +3571,18 @@ export default function Index() {
                   <span>Back</span>
                 </button>
 
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-400">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCameraScannerOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 shadow-2xs font-bold text-xs transition-all cursor-pointer"
+                    title="Temporary phone/webcam barcode scanner for testing this stage"
+                  >
+                    <Camera className="w-3.5 h-3.5 text-teal-600" />
+                    <span>Camera Scan</span>
+                  </button>
+
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-400">
                   <span
                     className="hover:text-blue-600 cursor-pointer transition-colors"
                     onClick={() => setActiveTab("overview")}
@@ -3593,6 +3607,7 @@ export default function Index() {
                                             activeTab === "analytics" ? "Daily Reports" :
                                               activeTab === "settings" ? "System Settings" : activeTab}
                   </span>
+                  </div>
                 </div>
               </div>
             )}
@@ -4529,6 +4544,24 @@ export default function Index() {
               onCompleteStage={handleCompleteStageFromScan}
             />
           )}
+
+          <CameraBarcodeModal
+            open={cameraScannerOpen}
+            onOpenChange={setCameraScannerOpen}
+            targetLabel={
+              activeTab === "packing-igu"
+                ? "IGU Packing List"
+                : activeTab === "packing-lami"
+                  ? "Auto Clave Packing List"
+                  : currentWorkstationStage || activeTab
+            }
+            onScan={(code) => {
+              const dispatched = simulateBarcodeScan(code);
+              if (!dispatched) {
+                toast.error(`No active scanner listener on "${activeTab}" for code: ${code}`);
+              }
+            }}
+          />
 
           {selectedPI && piModalOpen && (
             <PIDocumentModal

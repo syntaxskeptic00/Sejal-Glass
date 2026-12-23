@@ -116,7 +116,7 @@ export function parseRackBarcode(rawText: string): {
   }
 
   // Check for RACK identifier patterns (e.g. "RACK-A", "RACK-B", "RACK A", "RACKA", "RACK-A-25")
-  const rackPattern = /^(?:RACK[-_\s:]*|RACK)?([A-E]|0[1-5])(?:[-_\s:#]+(\d+))?$/i;
+  const rackPattern = /^RACK[-_\s:]*([A-E]|0[1-5])(?:[-_\s:#]+(\d+))?$/i;
   const match = up.match(rackPattern);
 
   if (match) {

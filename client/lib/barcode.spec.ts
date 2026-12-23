@@ -497,9 +497,12 @@ describe("Generic Sticker & A1.pdf Barcode Scanning Support", () => {
       expect(parseRackBarcode("RACK-01").rackLetter).toBe("Rack A");
       expect(parseRackBarcode("RACK-A-25").rackLetter).toBe("Rack A");
 
-      // Guard: piece barcodes should not be treated as rack barcodes
+      // Guard: piece barcodes and bare POS numbers should not be treated as rack barcodes
       expect(parseRackBarcode("1012627007010057").isRack).toBe(false);
       expect(parseRackBarcode("1812627016610063").isRack).toBe(false);
+      expect(parseRackBarcode("01").isRack).toBe(false);
+      expect(parseRackBarcode("05").isRack).toBe(false);
+      expect(parseRackBarcode("A").isRack).toBe(false);
     });
   });
 
