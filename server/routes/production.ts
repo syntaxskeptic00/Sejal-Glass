@@ -1141,10 +1141,22 @@ export const handleAdvanceStage: RequestHandler = (req, res) => {
   }
 
   const firstUpdated = updatedItems[0];
-  const resolvedDest =
-    firstUpdated?.currentStage === "Finished" && firstUpdated?.packingRackNo
-      ? firstUpdated.packingRackNo
-      : formatStageDisplay(firstUpdated?.currentStage || advanceDetails[0]?.toStage || "Next Stage");
+  const fromStage = advanceDetails[0]?.fromStage;
+  const resolvedDest = (() => {
+    const targetStage = firstUpdated?.currentStage || advanceDetails[0]?.toStage || "Next Stage";
+    if (targetStage === "Finished") {
+      if (firstUpdated?.packingRackNo) return firstUpdated.packingRackNo;
+      if (!firstUpdated?.sentToFinished) {
+        if (firstUpdated && (isDguItem(firstUpdated) || isDlguItem(firstUpdated) || fromStage === "DGU")) {
+          return "IGU Packing List (Pending Rack)";
+        }
+        if (firstUpdated && (isLaminationItem(firstUpdated) || fromStage === "Lamination")) {
+          return "Auto Clave Packing List (Pending Rack)";
+        }
+      }
+    }
+    return formatStageDisplay(targetStage);
+  })();
 
   let richMessage = "";
   if (unitCount === 1 && advanceDetails.length > 0) {
@@ -4996,6 +5008,26 @@ export const handlePackToRack: RequestHandler = (req, res) => {
 
   saveDatabase(true);
   broadcastUpdate("stage_advanced", { count: packedItems.length, action: "rack_packed", rackNo: cleanRack });
+  if (packedItems.length > 0) {
+    const firstPacked = packedItems[0];
+    const distinctPos = Array.from(new Set(packedItems.map((i) => i.posNo || i.itemCode).filter(Boolean)));
+    const posSummary =
+      distinctPos.length === 1
+        ? `POS ${distinctPos[0]}`
+        : distinctPos.length > 1
+          ? `${distinctPos.length} POS items`
+          : `${packedItems.length} piece(s)`;
+    createAndBroadcastNotification({
+      title: `Packed onto ${cleanRack}`,
+      message: `Packed ${posSummary} onto ${cleanRack}.`,
+      category: "STAGE_ADVANCE",
+      type: "success",
+      stage: "Finished",
+      serialNumber: firstPacked?.serialNumber,
+      piNumber: firstPacked?.piNumber,
+      operator: cleanOperator,
+    });
+  }
 
   res.json({
     success: true,
@@ -5200,6 +5232,26 @@ export const handleSendToFinished: RequestHandler = (req, res) => {
 
   saveDatabase(true);
   broadcastUpdate("stage_advanced", { count: allToSend.length, action: "sent_to_finished" });
+  if (allToSend.length > 0) {
+    const firstSent = allToSend[0];
+    const distinctPos = Array.from(new Set(allToSend.map((i) => i.posNo || i.itemCode).filter(Boolean)));
+    const posSummary =
+      distinctPos.length === 1
+        ? `POS ${distinctPos[0]}`
+        : distinctPos.length > 1
+          ? `${distinctPos.length} POS items`
+          : `${allToSend.length} piece(s)`;
+    createAndBroadcastNotification({
+      title: "Sent to Finished Glass",
+      message: `Sent ${posSummary} to Finished Glass.`,
+      category: "STAGE_ADVANCE",
+      type: "success",
+      stage: "Finished",
+      serialNumber: firstSent?.serialNumber,
+      piNumber: firstSent?.piNumber,
+      operator: cleanOperator,
+    });
+  }
 
   res.json({
     success: true,
@@ -5207,4 +5259,23 @@ export const handleSendToFinished: RequestHandler = (req, res) => {
     count: allToSend.length,
     items: allToSend.map((i) => ({ id: i.id, serialNumber: i.serialNumber })),
   });
+};
+
+export const handleRackSelect: RequestHandler = (req, res) => {
+  const { rackLetter, rackSlot, barcode, operator } = req.body || {};
+  const cleanRack = String(rackLetter || barcode || "").trim();
+  if (!cleanRack) {
+    res.status(400).json({ error: "rackLetter is required" });
+    return;
+  }
+  const slotSuffix = rackSlot ? ` - ${String(rackSlot).trim()}` : "";
+  createAndBroadcastNotification({
+    title: `Target Rack: ${cleanRack}`,
+    message: `Scanned Rack Barcode ${barcode || cleanRack}. Switched to ${cleanRack}${slotSuffix}.`,
+    category: "STAGE_ADVANCE",
+    type: "success",
+    stage: "Finished",
+    operator: (req as any).user?.username || operator || "Operator",
+  });
+  res.json({ success: true });
 };

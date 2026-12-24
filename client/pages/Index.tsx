@@ -473,7 +473,7 @@ export default function Index() {
       if (notifRes && notifRes.ok) {
         const serverNotifs = await notifRes.json();
         if (Array.isArray(serverNotifs)) {
-          setNotifications(serverNotifs);
+          setNotifications(serverNotifs.filter((n: SystemNotification) => n.category !== "STAGE_ADVANCE"));
         }
       }
       setLastUpdated(new Date());
@@ -608,6 +608,10 @@ export default function Index() {
         try {
           const notif: SystemNotification = JSON.parse(e.data);
           if (notif && notif.id) {
+            if (notif.category === "STAGE_ADVANCE") {
+              toast.success(notif.message || notif.title, { id: "stage-advance" });
+              return;
+            }
             setNotifications((prev) => {
               const exists = prev.some((n) => n.id === notif.id);
               if (exists) return prev;
@@ -618,11 +622,7 @@ export default function Index() {
             } else if (notif.type === "warning") {
               toast.warning(`${notif.title}: ${notif.message}`);
             } else if (notif.type === "success") {
-              // Routine stage advances already have direct on-screen feedback at the workstation.
-              // Keep them recorded in the notification drawer without spamming repetitive bottom toasts.
-              if (notif.title !== "Stage Advanced" && notif.category !== "STAGE_ADVANCE") {
-                toast.success(notif.message || notif.title, { id: notif.id });
-              }
+              toast.success(notif.message || notif.title, { id: notif.id });
             }
           }
         } catch (err) {
@@ -634,7 +634,9 @@ export default function Index() {
         fetch("/api/notifications")
           .then((r) => (r.ok ? r.json() : null))
           .then((notifs) => {
-            if (Array.isArray(notifs)) setNotifications(notifs);
+            if (Array.isArray(notifs)) {
+              setNotifications(notifs.filter((n: SystemNotification) => n.category !== "STAGE_ADVANCE"));
+            }
           })
           .catch(() => { });
       });
@@ -940,8 +942,19 @@ export default function Index() {
           const targetTab = currentWorkstationStage === "Lamination" ? "packing-lami" : "packing-igu";
           setActiveTab(targetTab);
           toast.success(
-            `Scanned Rack Barcode ${rackMatch.barcode}. Switched to ${targetLetter}${targetSlot ? ` (#${targetSlot})` : ""}.`
+            `Scanned Rack Barcode ${rackMatch.barcode}. Switched to ${targetLetter}${targetSlot ? ` (#${targetSlot})` : ""}.`,
+            { id: "rack-select" }
           );
+          fetch("/api/production/rack-select", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+            body: JSON.stringify({
+              rackLetter: targetLetter,
+              rackSlot: targetSlot,
+              barcode: rackMatch.barcode,
+              operator: user?.name || user?.username || (userRole === "Admin" ? "Administrator" : "Staff"),
+            }),
+          }).catch(() => {});
           return;
         }
 
@@ -1172,7 +1185,7 @@ export default function Index() {
         const posDisplay = matchedItem.posNo ? `POS ${matchedItem.posNo}` : (matchedItem.itemCode || "Glass Unit");
         const nextStageDest =
           nextStage === "Finished"
-            ? (allocatedRack || (goesToPackingQueue ? (isLaminatedGlass(matchedItem) && !isDguGlass(matchedItem) && !isDlguGlass(matchedItem) ? "Auto Clave (Pending Rack)" : "Packing IGU (Pending Rack)") : "Finished Glass"))
+            ? (allocatedRack || (goesToPackingQueue ? (isLaminatedGlass(matchedItem) && !isDguGlass(matchedItem) && !isDlguGlass(matchedItem) ? "Auto Clave Packing List (Pending Rack)" : "IGU Packing List (Pending Rack)") : "Finished Glass"))
             : nextStage;
         if (partnerToPair) {
           scannerAudio.playPairSuccess();

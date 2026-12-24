@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from "html5-qrcode";
+import { useSonner } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Camera, AlertCircle, CheckCircle2 } from "lucide-react";
@@ -26,6 +27,8 @@ export const CameraBarcodeModal: React.FC<CameraBarcodeModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [lastCode, setLastCode] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const { toasts } = useSonner();
+  const latestToast = open && toasts.length > 0 ? toasts[toasts.length - 1] : null;
 
   useEffect(() => {
     if (!open) return;
@@ -112,7 +115,7 @@ export const CameraBarcodeModal: React.FC<CameraBarcodeModalProps> = ({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-camera-scanner="true"
-        className="max-w-md bg-white text-slate-900 border-slate-200 shadow-2xl"
+        className="max-w-md max-h-[92vh] overflow-y-auto bg-white text-slate-900 border-slate-200 shadow-2xl"
       >
         <DialogHeader className="border-b border-slate-200 pb-3">
           <DialogTitle className="text-base font-black flex items-center gap-2">
@@ -126,6 +129,39 @@ export const CameraBarcodeModal: React.FC<CameraBarcodeModalProps> = ({
             <span>Active Stage:</span>
             <span className="font-mono font-black text-teal-700">{targetLabel}</span>
           </div>
+
+          {/* Mirror active Sonner toast inside the temporary camera modal so phone testers always see it */}
+          {latestToast && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`flex items-start gap-2 p-2.5 rounded-xl border text-xs font-bold ${
+                latestToast.type === "success"
+                  ? "bg-emerald-600 border-emerald-700 text-white"
+                  : latestToast.type === "error" || latestToast.type === "warning"
+                  ? "bg-red-600 border-red-700 text-white"
+                  : "bg-blue-600 border-blue-700 text-white"
+              }`}
+            >
+              {latestToast.type === "success" ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              <div className="min-w-0 break-words">
+                <div>
+                  {typeof latestToast.title === "function" ? latestToast.title() : latestToast.title}
+                </div>
+                {latestToast.description && (
+                  <div className="font-medium opacity-90 mt-0.5">
+                    {typeof latestToast.description === "function"
+                      ? latestToast.description()
+                      : latestToast.description}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           <div
             id={READER_ID}

@@ -475,7 +475,7 @@ function normalizeLoadedProductionData(): boolean {
     }
   });
 
-  // If no persisted notifications yet, seed from real historical production actions
+  // If no persisted notifications yet, seed from real historical production actions (excluding routine stage advances)
   if (notificationsDatabase.length === 0 && productionHistoryDatabase.length > 0) {
     productionHistoryDatabase.slice(0, 15).forEach((h, idx) => {
       const rawDate = h.timestamp ? new Date(h.timestamp).getTime() : Date.now() - idx * 1000;
@@ -483,11 +483,12 @@ function normalizeLoadedProductionData(): boolean {
       const isRework = h.action?.toLowerCase().includes("rework") || h.status === "Reworking";
       const isUpload = h.action?.toLowerCase().includes("upload") || h.action?.toLowerCase().includes("batch");
 
-      let type: "info" | "success" | "warning" | "destructive" = "success";
-      let category: any = "STAGE_ADVANCE";
+      if (!isReject && !isRework && !isUpload) return;
+
+      let type: "info" | "success" | "warning" | "destructive" = "info";
+      let category: any = "BATCH_UPLOAD";
       if (isReject) { type = "destructive"; category = "REJECTION"; }
       else if (isRework) { type = "warning"; category = "REWORK"; }
-      else if (isUpload) { type = "info"; category = "BATCH_UPLOAD"; }
 
       notificationsDatabase.push({
         id: `notif-${h.id || idx}-${rawDate}`,
@@ -607,12 +608,14 @@ export function createAndBroadcastNotification(params: {
     createdAt: now.toISOString(),
   };
 
-  notificationsDatabase.unshift(notif);
-  if (notificationsDatabase.length > 100) {
-    notificationsDatabase.splice(100);
+  // Stage advances show as live bottom toasts only — keep them out of the bell notification drawer
+  if (notif.category !== "STAGE_ADVANCE") {
+    notificationsDatabase.unshift(notif);
+    if (notificationsDatabase.length > 100) {
+      notificationsDatabase.splice(100);
+    }
+    saveDatabase();
   }
-
-  saveDatabase();
   broadcastUpdate("system_notification", notif);
   return notif;
 }

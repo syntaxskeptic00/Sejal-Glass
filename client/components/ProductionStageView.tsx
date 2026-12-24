@@ -5031,7 +5031,7 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                                   ) : (
                                     <div className="text-[10px] text-amber-800 font-semibold flex items-center gap-1 mt-0.5">
                                       <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 font-bold">
-                                        Direct Lamination • Next: Finished Warehouse
+                                        Direct Lamination • Next: Auto Clave Packing List
                                       </span>
                                     </div>
                                   )

@@ -13,13 +13,14 @@ const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
       theme="light"
+      position="bottom-right"
       className="toaster group"
       closeButton={true}
-      duration={1200}
+      duration={1500}
       visibleToasts={1}
       expand={false}
       toastOptions={{
-        duration: 1200,
+        duration: 1500,
         classNames: {
           toast:
             "group toast group-[.toaster]:bg-background group-[.toaster]:text-foreground group-[.toaster]:border-border group-[.toaster]:shadow-lg max-h-48 overflow-y-auto cursor-pointer",

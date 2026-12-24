@@ -112,8 +112,56 @@ export const PerformanceAnalyticsView: React.FC<{
   const [inspectLogs, setInspectLogs] = useState<any[]>([]);
   const [loadingInspectLogs, setLoadingInspectLogs] = useState(false);
   const [inspectLogsSearch, setInspectLogsSearch] = useState("");
+  const [expandedCustomers, setExpandedCustomers] = useState<Set<string>>(() => new Set());
+
+  const inspectLogsByCustomer = useMemo(() => {
+    const bySerial = new Map<string, string>();
+    const byBarcode = new Map<string, string>();
+    const byPi = new Map<string, string>();
+
+    const sourceItems = allItems || [];
+    for (const it of sourceItems) {
+      const cust = (it?.customerName || it?.customer || "").trim();
+      if (!cust) continue;
+      if (it.serialNumber && !bySerial.has(it.serialNumber)) bySerial.set(it.serialNumber, cust);
+      if (it.barcode && !byBarcode.has(it.barcode)) byBarcode.set(it.barcode, cust);
+      if (it.piNumber && !byPi.has(it.piNumber)) byPi.set(it.piNumber, cust);
+    }
+
+    const q = inspectLogsSearch.trim().toLowerCase();
+    const groups = new Map<string, any[]>();
+
+    for (const h of inspectLogs) {
+      const customerName =
+        (h.customerName || "").trim() ||
+        bySerial.get(h.serialNumber) ||
+        byBarcode.get(h.barcode) ||
+        byPi.get(h.piNumber) ||
+        (h.piNumber ? String(h.piNumber) : "Unknown Customer");
+
+      if (q) {
+        const matches =
+          customerName.toLowerCase().includes(q) ||
+          (h.serialNumber || "").toLowerCase().includes(q) ||
+          (h.barcode || "").toLowerCase().includes(q) ||
+          (h.piNumber || "").toLowerCase().includes(q);
+        if (!matches) continue;
+      }
+
+      const list = groups.get(customerName);
+      if (list) list.push(h);
+      else groups.set(customerName, [h]);
+    }
+
+    return Array.from(groups.entries()).map(([customerName, logs]) => ({
+      customerName,
+      logs,
+      batches: Array.from(new Set(logs.map((l) => l.piNumber).filter(Boolean))),
+    }));
+  }, [inspectLogs, inspectLogsSearch, allItems]);
 
   useEffect(() => {
+    setExpandedCustomers(new Set());
     if (!inspectTarget) {
       setInspectLogs([]);
       return;
@@ -1362,9 +1410,9 @@ export const PerformanceAnalyticsView: React.FC<{
 
       {/* ── INSPECTION DETAIL DIALOG ── */}
       <Dialog open={!!inspectTarget} onOpenChange={(open) => !open && setInspectTarget(null)}>
-        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto p-6 bg-white rounded-2xl border border-slate-300 shadow-xl">
+        <DialogContent className="max-w-5xl w-[95vw] max-h-[85vh] overflow-y-auto overflow-x-hidden p-6 bg-white rounded-2xl border border-slate-300 shadow-xl">
           {inspectTarget && (
-            <div className="space-y-5">
+            <div className="space-y-5 min-w-0">
               <DialogHeader>
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
@@ -1486,28 +1534,28 @@ export const PerformanceAnalyticsView: React.FC<{
                     <Activity className="w-3.5 h-3.5 text-indigo-600" />
                     Recent Activity & Scans ({inspectLogs.length})
                   </h4>
-                  <div className="w-48">
+                  <div className="w-56">
                     <input
                       type="text"
                       value={inspectLogsSearch}
                       onChange={(e) => setInspectLogsSearch(e.target.value)}
-                      placeholder="Filter serial or barcode..."
+                      placeholder="Filter customer, serial, barcode..."
                       className="w-full text-[11px] px-2.5 py-1 rounded-lg border border-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                     />
                   </div>
                 </div>
 
-                <div className="border border-slate-200 rounded-xl overflow-hidden max-h-64 overflow-y-auto">
+                <div className="border border-slate-200 rounded-xl overflow-auto max-h-64">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-100 text-slate-600 text-[10px] font-extrabold uppercase sticky top-0">
                       <tr>
-                        <th className="py-2 px-3">Time</th>
-                        <th className="py-2 px-3">Serial No</th>
-                        <th className="py-2 px-3">Barcode</th>
-                        <th className="py-2 px-3">Batch / PI</th>
-                        <th className="py-2 px-3">Stage</th>
-                        <th className="py-2 px-3">Status</th>
-                        <th className="py-2 px-3">Remarks</th>
+                        <th className="py-2 px-3 whitespace-nowrap">Time</th>
+                        <th className="py-2 px-3 whitespace-nowrap">Serial No</th>
+                        <th className="py-2 px-3 whitespace-nowrap">Barcode</th>
+                        <th className="py-2 px-3 whitespace-nowrap">Batch / PI</th>
+                        <th className="py-2 px-3 whitespace-nowrap">Stage</th>
+                        <th className="py-2 px-3 whitespace-nowrap">Status</th>
+                        <th className="py-2 px-3 whitespace-nowrap">Remarks</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-[11px]">
@@ -1523,35 +1571,78 @@ export const PerformanceAnalyticsView: React.FC<{
                             No recent logs recorded for this entity.
                           </td>
                         </tr>
+                      ) : inspectLogsByCustomer.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="py-6 text-center text-slate-400 font-medium">
+                            No matching activity records found.
+                          </td>
+                        </tr>
                       ) : (
-                        inspectLogs
-                          .filter((h) => {
-                            if (!inspectLogsSearch.trim()) return true;
-                            const q = inspectLogsSearch.toLowerCase();
-                            return (
-                              (h.serialNumber || "").toLowerCase().includes(q) ||
-                              (h.barcode || "").toLowerCase().includes(q) ||
-                              (h.piNumber || "").toLowerCase().includes(q)
-                            );
-                          })
-                          .slice(0, 30)
-                          .map((h, i) => (
-                            <tr key={h.id || i} className="hover:bg-slate-50">
-                              <td className="py-2 px-3 whitespace-nowrap text-slate-500 font-mono text-[10px]">
-                                {h.timestamp ? new Date(h.timestamp).toLocaleTimeString() : "-"}
+                        inspectLogsByCustomer.map((group) => {
+                          const isExpanded = expandedCustomers.has(group.customerName);
+                          return (
+                          <React.Fragment key={group.customerName}>
+                            <tr
+                              onClick={() =>
+                                setExpandedCustomers((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(group.customerName)) next.delete(group.customerName);
+                                  else next.add(group.customerName);
+                                  return next;
+                                })
+                              }
+                              className="bg-indigo-50/70 hover:bg-indigo-100/70 border-y border-indigo-100 cursor-pointer select-none transition-colors"
+                            >
+                              <td colSpan={7} className="py-2 px-3">
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <div className="flex items-center gap-2">
+                                    <ChevronDown
+                                      className={`w-3.5 h-3.5 text-indigo-600 transition-transform ${
+                                        isExpanded ? "rotate-0" : "-rotate-90"
+                                      }`}
+                                    />
+                                    <span className="font-black text-indigo-950 text-[11px]">
+                                      {group.customerName}
+                                    </span>
+                                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700 border border-indigo-200 whitespace-nowrap">
+                                      {group.logs.length} {group.logs.length === 1 ? "scan" : "scans"}
+                                    </span>
+                                  </div>
+                                  {group.batches.length > 0 && (
+                                    <div className="flex items-center gap-1 flex-wrap">
+                                      {group.batches.map((b) => (
+                                        <span
+                                          key={b}
+                                          className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-white text-purple-700 border border-purple-200 whitespace-nowrap"
+                                        >
+                                          {b}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
                               </td>
-                              <td className="py-2 px-3 font-mono font-bold text-slate-900">{h.serialNumber}</td>
-                              <td className="py-2 px-3 font-mono text-slate-600">{h.barcode}</td>
-                              <td className="py-2 px-3 font-mono font-bold text-purple-700">{h.piNumber}</td>
-                              <td className="py-2 px-3 font-medium text-slate-700">{h.stage}</td>
-                              <td className="py-2 px-3">
-                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                  {h.status || "Completed"}
-                                </span>
-                              </td>
-                              <td className="py-2 px-3 text-slate-500 truncate max-w-xs">{h.remarks || "-"}</td>
                             </tr>
-                          ))
+                            {isExpanded && group.logs.slice(0, 30).map((h, i) => (
+                              <tr key={h.id || `${group.customerName}-${i}`} className="hover:bg-slate-50">
+                                <td className="py-2 px-3 whitespace-nowrap text-slate-500 font-mono text-[10px]">
+                                  {h.timestamp ? new Date(h.timestamp).toLocaleTimeString() : "-"}
+                                </td>
+                                <td className="py-2 px-3 font-mono font-bold text-slate-900">{h.serialNumber}</td>
+                                <td className="py-2 px-3 font-mono text-slate-600">{h.barcode}</td>
+                                <td className="py-2 px-3 font-mono font-bold text-purple-700">{h.piNumber}</td>
+                                <td className="py-2 px-3 font-medium text-slate-700">{h.stage}</td>
+                                <td className="py-2 px-3 whitespace-nowrap">
+                                  <span className="inline-flex whitespace-nowrap px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    {h.status || "Completed"}
+                                  </span>
+                                </td>
+                                <td className="py-2 px-3 text-slate-500 truncate max-w-xs">{h.remarks || "-"}</td>
+                              </tr>
+                            ))}
+                          </React.Fragment>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>

@@ -1319,8 +1319,18 @@ const handleDirectScan = useCallback(
 
         toast.success(
           `🎯 TARGET RACK CHANGED TO ${targetLetter.toUpperCase()}${activeSlot ? ` - ${activeSlot}` : ""}! Now scan glass stickers to pack onto ${targetLetter} (${countOnRack} units currently on rack).`,
-          { id: "rack-select", duration: 4000 }
+          { id: "rack-select" }
         );
+        fetch("/api/production/rack-select", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+          body: JSON.stringify({
+            rackLetter: targetLetter,
+            rackSlot: activeSlot,
+            barcode: rackMatch.barcode,
+            operator: effectiveOperator,
+          }),
+        }).catch(() => {});
         return;
       }
 
