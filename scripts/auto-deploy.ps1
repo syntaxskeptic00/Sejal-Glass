@@ -1,9 +1,9 @@
-# Auto-deploy script for local Windows server behind Caddy (port 80 -> 127.0.0.1:3000).
+# Auto-deploy script for local Windows server behind Caddy (port 80 -> 127.0.0.1:8000).
 # Schedule via Windows Task Scheduler every 1-2 minutes.
 param(
   [string]$Remote = "origin",
   [string]$Branch = "deploy",
-  [int]$Port = 3000
+  [int]$Port = 8000
 )
 
 $ErrorActionPreference = "Stop"
