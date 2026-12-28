@@ -35,6 +35,7 @@ import {
   handleCleanupDatabase,
   handleDeleteItems,
   handleDispatchItems,
+  handleArchiveDispatchTab,
   handlePackToRack,
   handleUnpackFromRack,
   handleSendToFinished,
@@ -343,6 +344,7 @@ export function createServer() {
   apiV1.post("/production/reject", handleRejectItem);
   apiV1.post("/production/rework", handleReworkItem);
   apiV1.post("/production/dispatch", handleDispatchItems);
+  apiV1.post("/production/archive-dispatch-tab", handleArchiveDispatchTab);
   apiV1.post("/production/pack-to-rack", handlePackToRack);
   apiV1.post("/production/unpack-from-rack", handleUnpackFromRack);
   apiV1.post("/production/send-to-finished", handleSendToFinished);

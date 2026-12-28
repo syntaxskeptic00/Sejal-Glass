@@ -1105,9 +1105,14 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
   } | null>(null);
 
   // Dispatched items shown strictly inside the Finished -> Dispatched tab (for printing in Packing List format)
+  // Items archived via "Send to History" remain permanently in Dispatched History and are cleared from this tab.
+  const [archivingDispatchTab, setArchivingDispatchTab] = useState(false);
+
   const dispatchedFinishedItems = useMemo(() => {
     if (stage !== "Finished") return [];
-    return items.filter((item) => isDispatchedItem(item) && item.status !== "Rejected");
+    return items.filter(
+      (item) => isDispatchedItem(item) && item.status !== "Rejected" && !item.archivedFromDispatchTab
+    );
   }, [items, stage]);
 
   // Dispatched items grouped into assembled Units (1 DGU/DLGU/Lam pair = 1 Unit, matching IGU & Auto Clave Packing Lists)
@@ -4006,6 +4011,59 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                           : "Print Finished List"}
                     </span>
                   </Button>
+                  {finishFilter === "DISPATCHED" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={archivingDispatchTab || dispatchedTabRows.length === 0}
+                      onClick={async () => {
+                        const selectedDisp = dispatchedTabRows.filter((r) => selectedDispatchedIds.includes(r.id));
+                        const rowsToArchive = selectedDisp.length > 0 ? selectedDisp : dispatchedTabRows;
+                        const serials = Array.from(new Set(rowsToArchive.flatMap((r) => r.allSerials)));
+                        const ids = Array.from(
+                          new Set(
+                            rowsToArchive.flatMap((r) => [
+                              r.item.id,
+                              ...(r.partnerItems || []).map((p) => p.id),
+                            ])
+                          )
+                        );
+                        setArchivingDispatchTab(true);
+                        try {
+                          const res = await fetch("/api/production/archive-dispatch-tab", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ itemIds: ids, serialNumbers: serials }),
+                          });
+                          if (!res.ok) {
+                            const err = await res.json().catch(() => ({}));
+                            throw new Error(err.error || "Failed to send to history.");
+                          }
+                          toast.success(
+                            `Moved ${rowsToArchive.length} unit(s) to Dispatched History. Ready for next list!`,
+                            { duration: 2500 }
+                          );
+                          setSelectedDispatchedIds([]);
+                          onRefresh();
+                        } catch (err: any) {
+                          toast.error(err?.message || "Failed to send to history.");
+                        } finally {
+                          setArchivingDispatchTab(false);
+                        }
+                      }}
+                      className="bg-amber-600 hover:bg-amber-700 text-white font-extrabold text-xs h-9 px-3.5 gap-1.5 rounded-xl shadow-lg transition-all cursor-pointer shrink-0 disabled:opacity-50"
+                      title="Clear printed unit(s) from this tab (keeps all records permanently in Dispatched History)"
+                    >
+                      <ArrowRight className="w-3.5 h-3.5" />
+                      <span>
+                        {archivingDispatchTab
+                          ? "Sending..."
+                          : selectedDispatchedIds.length > 0
+                            ? `Send Selected to History (${dispatchedTabRows.filter((r) => selectedDispatchedIds.includes(r.id)).length})`
+                            : "Send to History"}
+                      </span>
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     size="sm"

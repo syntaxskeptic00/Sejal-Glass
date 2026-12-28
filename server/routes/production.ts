@@ -4793,6 +4793,60 @@ export const handleDispatchItems: RequestHandler = (req, res) => {
   });
 };
 
+// Archive Printed Dispatched Items from the Finished -> Dispatched tab (records stay permanently in Dispatched History)
+export const handleArchiveDispatchTab: RequestHandler = (req, res) => {
+  const { itemIds, serialNumbers, archiveAll } = req.body || {};
+  const nowIso = new Date().toISOString();
+
+  const idSet = new Set<string>(Array.isArray(itemIds) ? itemIds.map((id) => String(id).trim()) : []);
+  const serialSet = new Set<string>(Array.isArray(serialNumbers) ? serialNumbers.map((s) => String(s).trim()) : []);
+
+  let targetItems = glassItemsDatabase.filter((i) => {
+    const isDisp = i.isDispatched === true || i.currentStage === "Dispatched" || Boolean(i.dispatchedAt);
+    if (!isDisp || i.status === "Rejected" || i.archivedFromDispatchTab) return false;
+    if (archiveAll) return true;
+    if (idSet.size > 0 && idSet.has(i.id)) return true;
+    if (serialSet.size > 0 && serialSet.has(i.serialNumber)) return true;
+    return false;
+  });
+
+  // Also archive paired partner panes sharing dguPairId / lamPairId so units stay grouped consistently
+  const extraPartners: GlassItem[] = [];
+  for (const item of targetItems) {
+    const dguId = (item as any).dguPairId;
+    const lamId = (item as any).lamPairId;
+    if (dguId || lamId) {
+      for (const other of glassItemsDatabase) {
+        if (other.id === item.id || other.archivedFromDispatchTab) continue;
+        const matchesPair = (dguId && (other as any).dguPairId === dguId) || (lamId && (other as any).lamPairId === lamId);
+        if (matchesPair && !targetItems.some((t) => t.id === other.id) && !extraPartners.some((p) => p.id === other.id)) {
+          extraPartners.push(other);
+        }
+      }
+    }
+  }
+  targetItems = [...targetItems, ...extraPartners];
+
+  if (targetItems.length === 0) {
+    res.json({ message: "No dispatched items to archive.", count: 0 });
+    return;
+  }
+
+  for (const item of targetItems) {
+    item.archivedFromDispatchTab = true;
+    item.archivedFromDispatchTabAt = nowIso;
+    item.updatedAt = nowIso;
+  }
+
+  saveDatabase(true);
+  broadcastUpdate("stage_advanced", { count: targetItems.length, action: "archive_dispatch_tab" });
+
+  res.json({
+    message: `Moved ${targetItems.length} item(s) to Dispatched History.`,
+    count: targetItems.length,
+  });
+};
+
 export const handlePackToRack: RequestHandler = (req, res) => {
   const {
     serialNumbers,

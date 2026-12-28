@@ -52,6 +52,8 @@ export interface GlassItem {
   isDispatched?: boolean;
   dispatchedAt?: string;
   dispatchNoteNo?: string;
+  archivedFromDispatchTab?: boolean;
+  archivedFromDispatchTabAt?: string;
   vehicleNo?: string;
   driverName?: string;
   delDate?: string;     // e.g. 07/08/2026 (Sticker delivery date)
