@@ -465,6 +465,53 @@ describe("DGU and Lamination Strict Category Separation", () => {
     // Two pieces of the same 12MM lite must NEVER pair with each other!
     expect(isLaminationStickerPairMatch(paneA, paneB)).toBe(false);
   });
+
+  it("isLaminationStickerPairMatch should pair two Lamination panes from different batches sharing the same barcode (e.g. 2857 + 2858)", async () => {
+    const { isLaminationStickerPairMatch } = await import("./production");
+
+    const pane2857 = {
+      serialNumber: "S2857-1",
+      orderNo: "04091",
+      obNo: "07749",
+      batchNo: "2857",
+      posNo: "5",
+      width: 1074,
+      height: 1290,
+      lineQty: 10,
+      glassType: "8MM CLEAR",
+      thickness: "8MM",
+      piNumber: "3235-B2857",
+      piId: "batch-2857",
+      barcode: "1012627032360010",
+      customerName: "AQTS ALUMINUM WORKS L.L.C",
+      projectName: "BENTLEY_VI",
+      glassCategory: "Lamination",
+      processRoute: ["Cutting", "Polishing", "Pairing", "Lamination", "Finished"],
+    };
+
+    const pane2858 = {
+      serialNumber: "S2858-1",
+      orderNo: "04091",
+      obNo: "07749",
+      batchNo: "2858",
+      posNo: "5",
+      width: 1074,
+      height: 1290,
+      lineQty: 10,
+      glassType: "8MM CLEAR",
+      thickness: "8MM",
+      piNumber: "9002-B2858",
+      piId: "batch-2858",
+      barcode: "1012627032360010",
+      customerName: "AQTS ALUMINUM WORKS L.L.C",
+      projectName: "BENTLEY_VI",
+      glassCategory: "Lamination",
+      processRoute: ["Cutting", "Polishing", "Pairing", "Lamination", "Finished"],
+    };
+
+    expect(isLaminationStickerPairMatch(pane2857, pane2858)).toBe(true);
+    expect(isLaminationStickerPairMatch(pane2857, { ...pane2857, serialNumber: "S2857-2" })).toBe(false);
+  });
 });
 
 describe("DLGU (Double Glazed Laminated Unit) Workflow Verification", () => {

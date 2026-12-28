@@ -920,13 +920,17 @@ export function isLaminationStickerPairMatch(paneA: any, paneB: any): boolean {
   if (isDguGlass(paneA) || isDguGlass(paneB)) return false;
   if (paneA.glassCategory === "DGU" || paneB.glassCategory === "DGU") return false;
 
-  // STRICT RULE: Two identical panes of the SAME lite/batch cannot pair with each other!
-  const barcodeA = String(paneA.barcode || "");
-  const barcodeB = String(paneB.barcode || "");
-  if (barcodeA && barcodeB && barcodeA === barcodeB) return false;
-
   const piA = String(paneA.piId || paneA.piNumber || "");
   const piB = String(paneB.piId || paneB.piNumber || "");
+  const batchA = String(paneA.batchNo || "").trim().toLowerCase();
+  const batchB = String(paneB.batchNo || "").trim().toLowerCase();
+  const isDifferentBatch = (batchA && batchB && batchA !== batchB) || (piA && piB && piA !== piB);
+
+  // STRICT RULE: Two identical panes of the SAME lite/batch cannot pair with each other!
+  // Allow identical barcodes only when the two panes come from different batches/PIs (e.g. 2857 + 2858).
+  const barcodeA = String(paneA.barcode || "");
+  const barcodeB = String(paneB.barcode || "");
+  if (barcodeA && barcodeB && barcodeA === barcodeB && !isDifferentBatch) return false;
   const thickA = (paneA.thickness || paneA.glassType?.match(/^\d+(\.\d+)?\s*MM/i)?.[0] || "").toUpperCase().replace(/\s+/g, "");
   const thickB = (paneB.thickness || paneB.glassType?.match(/^\d+(\.\d+)?\s*MM/i)?.[0] || "").toUpperCase().replace(/\s+/g, "");
 
