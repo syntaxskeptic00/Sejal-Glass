@@ -179,7 +179,8 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
   const [searchTerm, setSearchTerm] = useState("");
   // Customer / Client Filter: "ALL" or specific customer name
   const [selectedCustomerFilter, setSelectedCustomerFilter] = useState<string>("ALL");
-  const [finishFilter, setFinishFilter] = useState<"ALL" | "CLEAR" | "COLOUR" | "PAIRED" | "WAITING" | "DLGU" | "DGU" | "LAMINATION" | "GENERAL" | "DIRECT_LAM" | "DLGU_LAM">("ALL");
+  const [finishFilter, setFinishFilter] = useState<"ALL" | "CLEAR" | "COLOUR" | "PAIRED" | "WAITING" | "DLGU" | "DGU" | "LAMINATION" | "GENERAL" | "DIRECT_LAM" | "DLGU_LAM" | "DISPATCHED">("ALL");
+  const [selectedDispatchedIds, setSelectedDispatchedIds] = useState<string[]>([]);
   const [groupBy, setGroupBy] = useState<"SHEET" | "SFO" | "NONE">("SHEET");
   const [selectedSheetRackNo, setSelectedSheetRackNo] = useState<string>("ALL");
   const [selectedSheetRackNos, setSelectedSheetRackNos] = useState<string[]>(["ALL"]);
@@ -1091,18 +1092,8 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
     const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
     const randSuffix = String(Math.floor(1000 + Math.random() * 9000));
     const suggestedNoteNo = `DN-${dateStr}-${randSuffix}`;
-    const localIso = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
-    setDispatchDialog({
-      open: true,
-      loading: false,
-      rows: targetRows,
-      dispatchNoteNo: suggestedNoteNo,
-      vehicleNo: "",
-      driverName: "",
-      remarks: "",
-      dispatchedAt: localIso,
-    });
+    void handleConfirmDispatch(false, targetRows, suggestedNoteNo);
   };
 
   // Printable Finished / Dispatch Slip state
@@ -1112,6 +1103,104 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
     printedAt: string;
     rows: StageRowItem[];
   } | null>(null);
+
+  // Dispatched items shown strictly inside the Finished -> Dispatched tab (for printing in Packing List format)
+  const dispatchedFinishedItems = useMemo(() => {
+    if (stage !== "Finished") return [];
+    return items.filter((item) => isDispatchedItem(item) && item.status !== "Rejected");
+  }, [items, stage]);
+
+  // Dispatched items grouped into assembled Units (1 DGU/DLGU/Lam pair = 1 Unit, matching IGU & Auto Clave Packing Lists)
+  const dispatchedAllUnitRows = useMemo<StageRowItem[]>(() => {
+    if (stage !== "Finished") return [];
+    const raw = dispatchedFinishedItems.map((item) => {
+      const parentPI = pis.find((p) => p.id === item.piId || p.piNumber === item.piNumber);
+      return {
+        ...item,
+        customerName: item.customerName || parentPI?.customerName || (item as any).clientName || "—",
+        projectName: item.projectName || parentPI?.projectName || "",
+      } as GlassItem;
+    });
+
+    const groups = new Map<string, GlassItem[]>();
+    for (const item of raw) {
+      const pairKey = (item as any).dguPairId
+        ? `dgu:${(item as any).dguPairId}`
+        : (item as any).lamPairId
+          ? `lam:${(item as any).lamPairId}`
+          : `single:${item.id}`;
+      const list = groups.get(pairKey);
+      if (list) list.push(item);
+      else groups.set(pairKey, [item]);
+    }
+
+    const units: StageRowItem[] = [];
+    for (const [, groupItems] of groups) {
+      // Prefer Colour pane as primary for DGU/DLGU pairs (matching PackingListView & DispatchedHistoryView)
+      const primary =
+        groupItems.find((g) => getItemFinish(g) === "Colour") || groupItems[0];
+      const partners = groupItems.filter((g) => g.id !== primary.id);
+      const cat: "DGU" | "DLGU" | "Laminated" | "General" =
+        isDlguGlass(primary) || primary.glassCategory === "DLGU"
+          ? "DLGU"
+          : isDguGlass(primary) || primary.glassCategory === "DGU" || Boolean((primary as any).dguPairId)
+            ? "DGU"
+            : isLaminatedGlass(primary) || primary.glassCategory === "Lamination" || primary.glassCategory === "Laminated" || Boolean((primary as any).lamPairId)
+              ? "Laminated"
+              : "General";
+      const qty = primary.qty || 1;
+      const effectiveSqm =
+        primary.sqm || ((primary.width || 0) * (primary.height || 0) * qty) / 1_000_000;
+
+      units.push({
+        id: primary.id,
+        item: primary,
+        partnerItem: partners[0] || null,
+        partnerItems: partners,
+        isDguPair: partners.length > 0 && (cat === "DGU" || cat === "DLGU"),
+        dguPairReady: partners.length > 0,
+        allSerials: groupItems.map((g) => g.serialNumber),
+        effectiveSqm,
+        displaySerial: primary.serialNumber,
+        displayBarcode: resolveValidBarcode(primary),
+        glassCategory: cat,
+      });
+    }
+
+    return units.sort((a, b) => {
+      const ta = new Date(a.item.dispatchedAt || a.item.updatedAt || 0).getTime();
+      const tb = new Date(b.item.dispatchedAt || b.item.updatedAt || 0).getTime();
+      return tb - ta;
+    });
+  }, [stage, dispatchedFinishedItems, pis]);
+
+  const dispatchedTabRows = useMemo<StageRowItem[]>(() => {
+    if (stage !== "Finished") return [];
+    const q = (searchTerm || externalSearchTerm || "").trim().toLowerCase();
+    const custFilter = selectedCustomerFilter !== "ALL" ? selectedCustomerFilter.trim().toLowerCase() : null;
+
+    return dispatchedAllUnitRows.filter((row) => {
+      const item = row.item;
+      const allPanes = [item, ...(row.partnerItems || [])];
+      if (custFilter && (item.customerName || "").trim().toLowerCase() !== custFilter) return false;
+      if (!q) return true;
+      return allPanes.some(
+        (p) =>
+          (p.barcode || "").toLowerCase().includes(q) ||
+          (p.serialNumber || "").toLowerCase().includes(q) ||
+          (p.customerName || "").toLowerCase().includes(q) ||
+          (p.projectName || "").toLowerCase().includes(q) ||
+          (p.orderNo || "").toLowerCase().includes(q) ||
+          (p.piNumber || "").toLowerCase().includes(q) ||
+          (p.batchNo || "").toLowerCase().includes(q) ||
+          (p.obNo || "").toLowerCase().includes(q) ||
+          (p.sfoNo || "").toLowerCase().includes(q) ||
+          (p.posNo || "").toLowerCase().includes(q) ||
+          `${p.width}x${p.height}`.toLowerCase().includes(q) ||
+          `${p.width} × ${p.height}`.toLowerCase().includes(q)
+      );
+    });
+  }, [stage, dispatchedAllUnitRows, searchTerm, externalSearchTerm, selectedCustomerFilter]);
 
   const triggerPrintFinished = (rowsToPrint: StageRowItem[], title: string, dispatchNoteNo?: string) => {
     if (!rowsToPrint || rowsToPrint.length === 0) {
@@ -1133,16 +1222,21 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
     }, 150);
   };
 
-  const handleConfirmDispatch = async (shouldPrintAfter: boolean = false) => {
-    if (!dispatchDialog.rows || dispatchDialog.rows.length === 0) return;
-    const rowsSnapshot = [...dispatchDialog.rows];
+  const handleConfirmDispatch = async (
+    shouldPrintAfter: boolean = false,
+    directRows?: StageRowItem[],
+    directNoteNo?: string
+  ) => {
+    const rowsToDispatch = directRows || dispatchDialog.rows;
+    if (!rowsToDispatch || rowsToDispatch.length === 0) return;
+    const rowsSnapshot = [...rowsToDispatch];
 
     setDispatchDialog((prev) => ({ ...prev, loading: true }));
     try {
       const serialsToDispatch = new Set<string>();
       const itemIdsToDispatch = new Set<string>();
 
-      for (const r of dispatchDialog.rows) {
+      for (const r of rowsToDispatch) {
         if (r.allSerials && r.allSerials.length > 0) {
           r.allSerials.forEach((s) => serialsToDispatch.add(s));
         } else if (r.item?.serialNumber) {
@@ -1152,7 +1246,7 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
         if (r.partnerItem?.id) itemIdsToDispatch.add(r.partnerItem.id);
       }
 
-      const finalNoteNo = dispatchDialog.dispatchNoteNo?.trim() || `DN-${Date.now()}`;
+      const finalNoteNo = directNoteNo?.trim() || dispatchDialog.dispatchNoteNo?.trim() || `DN-${Date.now()}`;
       const res = await fetch("/api/production/dispatch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1173,17 +1267,15 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
         throw new Error(err.error || "Failed to dispatch items.");
       }
 
-      const data = await res.json();
+      await res.json();
       toast.success(
-        `Dispatched ${dispatchDialog.rows.length} unit(s).`,
+        `Dispatched ${rowsToDispatch.length} unit(s).`,
         {
-          action: onNavigateTab
-            ? {
-                label: "View History",
-                onClick: () => onNavigateTab("dispatched-history"),
-              }
-            : undefined,
-          duration: 2500,
+          action: {
+            label: "View Dispatched",
+            onClick: () => setFinishFilter("DISPATCHED"),
+          },
+          duration: 3000,
         }
       );
 
@@ -3686,6 +3778,26 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                       </span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => setFinishFilter("DISPATCHED")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer ${
+                      finishFilter === "DISPATCHED"
+                        ? "bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg"
+                        : "text-emerald-800 hover:bg-emerald-100/60"
+                    }`}
+                  >
+                    <Truck className="w-3 h-3" />
+                    <span>Dispatched</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
+                        finishFilter === "DISPATCHED" ? "bg-white/20 text-white" : "bg-emerald-200 text-emerald-900"
+                      }`}
+                    >
+                      {dispatchedAllUnitRows.length}
+                    </span>
+                  </button>
                 </>
               ) : (
                 <>
@@ -3855,6 +3967,15 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                     type="button"
                     size="sm"
                     onClick={() => {
+                      if (finishFilter === "DISPATCHED") {
+                        const selectedDisp = dispatchedTabRows.filter((r) => selectedDispatchedIds.includes(r.id));
+                        const rowsToPrint = selectedDisp.length > 0 ? selectedDisp : dispatchedTabRows;
+                        triggerPrintFinished(
+                          rowsToPrint,
+                          selectedDisp.length > 0 ? "DISPATCHED GLASS LIST (SELECTED)" : "DISPATCHED GLASS LIST"
+                        );
+                        return;
+                      }
                       const selectedRows = stageRows.filter((r) => selectedRowIds.includes(r.id));
                       const rowsToPrint = selectedRows.length > 0 ? selectedRows : displayedRows;
                       triggerPrintFinished(
@@ -3862,15 +3983,27 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                         selectedRows.length > 0 ? "FINISHED GLASS (SELECTED)" : "FINISHED GLASS MANIFEST"
                       );
                     }}
-                    disabled={displayedRows.length === 0}
+                    disabled={finishFilter === "DISPATCHED" ? dispatchedTabRows.length === 0 : displayedRows.length === 0}
                     className="bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs h-9 px-3.5 gap-1.5 rounded-xl shadow-lg transition-all cursor-pointer shrink-0"
-                    title={selectedRowIds.length > 0 ? `Print ${selectedRowIds.length} selected finished unit(s)` : "Print all displayed finished glass units"}
+                    title={
+                      finishFilter === "DISPATCHED"
+                        ? selectedDispatchedIds.length > 0
+                          ? `Print ${selectedDispatchedIds.length} selected dispatched unit(s)`
+                          : "Print all displayed dispatched glass units"
+                        : selectedRowIds.length > 0
+                          ? `Print ${selectedRowIds.length} selected finished unit(s)`
+                          : "Print all displayed finished glass units"
+                    }
                   >
                     <Printer className="w-3.5 h-3.5" />
                     <span>
-                      {selectedRowIds.length > 0
-                        ? `Print Selected (${stageRows.filter((r) => selectedRowIds.includes(r.id)).length})`
-                        : "Print Finished List"}
+                      {finishFilter === "DISPATCHED"
+                        ? selectedDispatchedIds.length > 0
+                          ? `Print Selected (${dispatchedTabRows.filter((r) => selectedDispatchedIds.includes(r.id)).length})`
+                          : "Print Dispatch List"
+                        : selectedRowIds.length > 0
+                          ? `Print Selected (${stageRows.filter((r) => selectedRowIds.includes(r.id)).length})`
+                          : "Print Finished List"}
                     </span>
                   </Button>
                   <Button
@@ -4323,12 +4456,21 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
                   </strong>
                 </>
               ) : stage === "Finished" ? (
-                <>
-                  Total in Finished Queue:{" "}
-                  <strong className="text-emerald-700 font-bold">
-                    {stageRows.length} {stageRows.length === 1 ? "Finished Unit" : "Finished Units"}
-                  </strong>
-                </>
+                finishFilter === "DISPATCHED" ? (
+                  <>
+                    Total Dispatched:{" "}
+                    <strong className="text-emerald-700 font-bold">
+                      {dispatchedTabRows.length} {dispatchedTabRows.length === 1 ? "Unit" : "Units"}
+                    </strong>
+                  </>
+                ) : (
+                  <>
+                    Total in Finished Queue:{" "}
+                    <strong className="text-emerald-700 font-bold">
+                      {stageRows.length} {stageRows.length === 1 ? "Finished Unit" : "Finished Units"}
+                    </strong>
+                  </>
+                )
               ) : stage === "Polishing" ? (
                 <>
                   Total in Polishing Queue:{" "}
@@ -4346,7 +4488,110 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
         </div>
 
         {/* ── Table of Glass Items / DGU Units ── */}
-        {stage === "Cutting" ? (
+        {stage === "Finished" && finishFilter === "DISPATCHED" ? (
+          <div className="p-3 bg-slate-50/50 space-y-3">
+            {dispatchedTabRows.length === 0 ? (
+              <div className="text-center py-12 px-4 bg-white rounded-2xl border border-dashed border-slate-300 max-w-xl mx-auto my-6 space-y-2">
+                <Truck className="w-8 h-8 text-slate-400 mx-auto" />
+                <h4 className="font-black text-slate-800 text-sm">No dispatched glass found</h4>
+                <p className="text-xs text-slate-500">
+                  Stickers dispatched from Finished Glass (scanned or sent manually) will appear here ready to print.
+                </p>
+              </div>
+            ) : (
+              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase text-slate-600">
+                      <tr>
+                        <th className="py-2.5 px-3 text-center w-10">
+                          <input
+                            type="checkbox"
+                            checked={
+                              dispatchedTabRows.length > 0 &&
+                              dispatchedTabRows.every((r) => selectedDispatchedIds.includes(r.id))
+                            }
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedDispatchedIds(dispatchedTabRows.map((r) => r.id));
+                              } else {
+                                setSelectedDispatchedIds([]);
+                              }
+                            }}
+                            className="rounded border-slate-300 cursor-pointer"
+                            aria-label="Select all dispatched rows"
+                          />
+                        </th>
+                        <th className="py-2.5 px-2 text-center w-12">SNO</th>
+                        <th className="py-2.5 px-3 text-left">Customer Name</th>
+                        <th className="py-2.5 px-2 text-center">PI / Batch</th>
+                        <th className="py-2.5 px-2 text-center">OB / SFO</th>
+                        <th className="py-2.5 px-2 text-center">POS</th>
+                        <th className="py-2.5 px-2 text-center">Barcode</th>
+                        <th className="py-2.5 px-2 text-right">Width</th>
+                        <th className="py-2.5 px-2 text-right">Height</th>
+                        <th className="py-2.5 px-2 text-center">QTY</th>
+                        <th className="py-2.5 px-3 text-right">Area (m²)</th>
+                        <th className="py-2.5 px-3 text-left">Dispatch Note / Time</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {dispatchedTabRows.map((row, idx) => {
+                        const checked = selectedDispatchedIds.includes(row.id);
+                        return (
+                          <tr
+                            key={row.id}
+                            className={`hover:bg-emerald-50/40 transition-colors ${checked ? "bg-emerald-50/70" : ""}`}
+                          >
+                            <td className="py-2 px-3 text-center">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setSelectedDispatchedIds((prev) =>
+                                    prev.includes(row.id) ? prev.filter((id) => id !== row.id) : [...prev, row.id]
+                                  )
+                                }
+                                className="rounded border-slate-300 cursor-pointer"
+                                aria-label={`Select POS ${row.item.posNo || idx + 1}`}
+                              />
+                            </td>
+                            <td className="py-2 px-2 text-center font-mono font-bold text-slate-500">{idx + 1}</td>
+                            <td className="py-2 px-3 font-bold text-slate-900">{row.item.customerName || "—"}</td>
+                            <td className="py-2 px-2 text-center font-mono text-slate-700">
+                              {row.item.piNumber || row.item.orderNo || "—"} / {row.item.batchNo ? formatBatchNumber(row.item.batchNo) : "—"}
+                            </td>
+                            <td className="py-2 px-2 text-center font-mono text-slate-700">
+                              {row.item.obNo || "—"} / {row.item.sfoNo || "—"}
+                            </td>
+                            <td className="py-2 px-2 text-center font-mono font-black text-slate-900">
+                              {row.item.posNo || row.item.srNo || "—"}
+                            </td>
+                            <td className="py-2 px-2 text-center font-mono text-slate-600">{row.displayBarcode}</td>
+                            <td className="py-2 px-2 text-right font-mono text-slate-700">{row.item.width}</td>
+                            <td className="py-2 px-2 text-right font-mono text-slate-700">{row.item.height}</td>
+                            <td className="py-2 px-2 text-center font-mono font-black text-slate-900">{row.item.qty || 1}</td>
+                            <td className="py-2 px-3 text-right font-mono text-emerald-700 font-bold">
+                              {(row.effectiveSqm || 0).toFixed(2)}
+                            </td>
+                            <td className="py-2 px-3 text-left text-[11px] text-slate-500 font-mono">
+                              <div>{row.item.dispatchNoteNo || "Dispatched"}</div>
+                              {row.item.dispatchedAt && (
+                                <div className="text-[10px] text-slate-400">
+                                  {formatPlatformDate(row.item.dispatchedAt)} {formatPlatformTime(row.item.dispatchedAt)}
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : stage === "Cutting" ? (
           /* Cutting Workstation: Sheet-Grouped View (Each Sheet shown ONE time, Click Sheet to view all data) */
           <div className="space-y-3 p-3 bg-slate-50/50">
             {displayedSheetGroups.length === 0 ? (
@@ -5741,138 +5986,6 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
         )}
       </div>
 
-      {/* Dispatch Confirmation & Details Modal */}
-      <Dialog
-        open={dispatchDialog.open}
-        onOpenChange={(open) => {
-          if (!open && !dispatchDialog.loading) {
-            setDispatchDialog((prev) => ({ ...prev, open: false }));
-          }
-        }}
-      >
-        <DialogContent className="max-w-2xl bg-white text-slate-900 border-slate-200 shadow-2xl p-0 overflow-hidden rounded-2xl">
-          <DialogHeader className="p-5 pb-3 bg-gradient-to-r from-emerald-50 via-teal-50/60 to-emerald-50 border-b border-emerald-200">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-700 text-white flex items-center justify-center shadow-md">
-                  <Truck className="w-5 h-5" />
-                </div>
-                <div>
-                  <DialogTitle className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                    <span>Dispatch Ready Glass Units</span>
-                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                      {dispatchDialog.rows.length} {dispatchDialog.rows.length === 1 ? "Unit" : "Units"}
-                    </span>
-                  </DialogTitle>
-                  <DialogDescription className="text-xs text-slate-500 mt-0.5">
-                    Items will be archived permanently into Dispatched History and cleared from the Dispatch workstation.
-                  </DialogDescription>
-                </div>
-              </div>
-            </div>
-          </DialogHeader>
-
-          <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
-            {/* Quick Metrics Banner */}
-            <div className="grid grid-cols-3 gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl text-center">
-              <div>
-                <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total Units</div>
-                <div className="text-lg font-black text-slate-900 font-mono mt-0.5">{dispatchDialog.rows.length}</div>
-              </div>
-              <div>
-                <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total Panes</div>
-                <div className="text-lg font-black text-slate-900 font-mono mt-0.5">
-                  {dispatchDialog.rows.reduce((acc, r) => acc + (r.allSerials?.length || 1), 0)}
-                </div>
-              </div>
-              <div>
-                <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total Area</div>
-                <div className="text-lg font-black text-emerald-700 font-mono mt-0.5">
-                  {dispatchDialog.rows.reduce((acc, r) => acc + (r.effectiveSqm || 0), 0).toFixed(2)} m²
-                </div>
-              </div>
-            </div>
-
-
-
-            {/* Selected Units Preview List */}
-            <div className="space-y-1.5 pt-1">
-              <div className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider flex items-center justify-between">
-                <span>Items Being Dispatched ({dispatchDialog.rows.length})</span>
-                <span className="text-[10px] text-slate-400 font-normal">All paired partner panes included</span>
-              </div>
-              <div className="max-h-40 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/50">
-                {dispatchDialog.rows.map((row, idx) => (
-                  <div key={row.id || idx} className="p-2.5 flex items-center justify-between text-xs hover:bg-white transition-colors">
-                    <div className="flex items-center gap-2 truncate">
-                      <span className="font-mono font-bold text-slate-800 shrink-0">#{idx + 1}</span>
-                      <span className="font-mono text-indigo-700 font-extrabold bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-200">
-                        POS {row.item.posNo || row.item.srNo || "—"}
-                      </span>
-                      <span className="font-medium text-slate-700 truncate">{row.item.orderNo || row.item.piNumber}</span>
-                      <span className="text-slate-400">•</span>
-                      <span className="text-slate-500">{row.item.width} × {row.item.height} mm</span>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0 ml-2">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">
-                        {row.glassCategory || "Monolithic"}
-                      </span>
-                      <span className="font-mono font-bold text-emerald-700">
-                        {(row.effectiveSqm || 0).toFixed(2)} m²
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <DialogFooter className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 flex-wrap">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={dispatchDialog.loading}
-              onClick={() => setDispatchDialog((prev) => ({ ...prev, open: false }))}
-              className="text-xs font-bold text-slate-700"
-            >
-              Cancel
-            </Button>
-            <div className="flex items-center gap-2 flex-wrap">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={dispatchDialog.loading || dispatchDialog.rows.length === 0}
-                onClick={() =>
-                  triggerPrintFinished(dispatchDialog.rows, "DISPATCH SLIP", dispatchDialog.dispatchNoteNo)
-                }
-                className="text-xs font-bold text-slate-800 border-slate-300 hover:bg-slate-100 gap-1.5 h-9 px-3.5 rounded-xl cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Print Slip</span>
-              </Button>
-              <Button
-                type="button"
-                disabled={dispatchDialog.loading}
-                onClick={() => handleConfirmDispatch(false)}
-                className="text-xs font-black bg-gradient-to-r from-emerald-500 to-emerald-700 hover:bg-emerald-700 text-white gap-1.5 px-4 h-9 rounded-xl shadow-lg cursor-pointer"
-              >
-                <Truck className="w-4 h-4" />
-                <span>{dispatchDialog.loading ? "Dispatching..." : `Confirm & Dispatch (${dispatchDialog.rows.length} Units)`}</span>
-              </Button>
-              <Button
-                type="button"
-                disabled={dispatchDialog.loading}
-                onClick={() => handleConfirmDispatch(true)}
-                className="text-xs font-black bg-slate-900 hover:bg-slate-800 text-white gap-1.5 px-4 h-9 rounded-xl shadow-lg cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>{dispatchDialog.loading ? "Dispatching..." : "Dispatch & Print"}</span>
-              </Button>
-            </div>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
       {/* Delete Confirmation Modal */}
       <Dialog
         open={deleteDialog.open}
@@ -6107,68 +6220,102 @@ export const ProductionStageView: React.FC<ProductionStageViewProps> = ({
         </DialogContent>
       </Dialog>
 
-      {/* Printable Finished Glass / Dispatch Slip (Hidden on screen, visible only during print) */}
+      {/* Printable Finished Glass / Dispatch Slip (Matches IGU / Auto Clave Packing List Format) */}
       {printFinishedData && (
-        <div id="printable-finished-dispatch" className="hidden print:block p-4 text-black bg-white">
-          <div className="flex items-start justify-between border-b-2 border-black pb-3 mb-3">
+        <div id="printable-finished-dispatch" className="hidden print:block bg-white text-black p-6 font-sans">
+          <div className="flex items-start justify-between border-b-2 border-black pb-4 mb-4">
             <div>
-              <h1 className="text-lg font-black tracking-tight uppercase">
-                SEJAL GLASS — {printFinishedData.title}
+              <h1 className="text-2xl font-black uppercase tracking-tight">
+                {printFinishedData.title}
               </h1>
-              <p className="text-[11px] font-semibold text-slate-700">
-                Printed: {printFinishedData.printedAt} • Operator: {effectiveOperator}
-                {printFinishedData.dispatchNoteNo ? ` • Dispatch Note: ${printFinishedData.dispatchNoteNo}` : ""}
-              </p>
+              <div className="text-xs font-bold uppercase tracking-wide text-gray-700 mt-0.5">
+                SEJAL GLASS MANUFACTURING PRODUCTS LLC
+              </div>
             </div>
-            <div className="text-right text-xs font-bold">
-              <div>Total Units: {printFinishedData.rows.length}</div>
+            <div className="text-right text-xs space-y-1">
               <div>
-                Total Area: {printFinishedData.rows.reduce((acc, r) => acc + (r.effectiveSqm || 0), 0).toFixed(2)} m²
+                <span className="font-bold">DATE:</span>{" "}
+                <span className="font-mono font-bold">{printFinishedData.printedAt}</span>
+              </div>
+              <div>
+                <span className="font-bold">OPERATOR:</span>{" "}
+                <span className="font-mono font-bold">{effectiveOperator}</span>
+                {printFinishedData.dispatchNoteNo && (
+                  <>
+                    <span className="font-bold ml-3">DISPATCH NOTE:</span>{" "}
+                    <span className="font-mono font-bold">{printFinishedData.dispatchNoteNo}</span>
+                  </>
+                )}
               </div>
             </div>
           </div>
 
-          <table className="w-full border-collapse text-[10px]">
+          <table className="w-full border-collapse border border-black text-xs my-3">
             <thead>
-              <tr className="border-b-2 border-black bg-slate-100 text-left">
-                <th className="py-1.5 px-1.5 border border-slate-400">#</th>
-                <th className="py-1.5 px-1.5 border border-slate-400">Customer</th>
-                <th className="py-1.5 px-1.5 border border-slate-400">PI / Batch</th>
-                <th className="py-1.5 px-1.5 border border-slate-400">POS</th>
-                <th className="py-1.5 px-1.5 border border-slate-400">Barcode</th>
-                <th className="py-1.5 px-1.5 border border-slate-400">Size (mm)</th>
-                <th className="py-1.5 px-1.5 border border-slate-400">Glass Spec</th>
-                <th className="py-1.5 px-1.5 border border-slate-400">Type</th>
-                <th className="py-1.5 px-1.5 border border-slate-400 text-right">Area (m²)</th>
+              <tr className="bg-gray-100 border-b border-black text-[10px] font-black uppercase">
+                <th className="border border-black py-2 px-1 text-center w-10">SNO</th>
+                <th className="border border-black py-2 px-2 text-left">CUSTOMER NAME</th>
+                <th className="border border-black py-2 px-1.5 text-center w-20">PI NO</th>
+                <th className="border border-black py-2 px-1.5 text-center w-20">BATCH NO</th>
+                <th className="border border-black py-2 px-1.5 text-center w-20">OB NO</th>
+                <th className="border border-black py-2 px-1.5 text-center w-20">SFO NO</th>
+                <th className="border border-black py-2 px-1.5 text-center w-16">POS NO</th>
+                <th className="border border-black py-2 px-1.5 text-right w-16">WIDTH</th>
+                <th className="border border-black py-2 px-1.5 text-right w-16">HEIGHT</th>
+                <th className="border border-black py-2 px-1.5 text-center w-14">QTY</th>
               </tr>
             </thead>
             <tbody>
               {printFinishedData.rows.map((row, idx) => (
-                <tr key={row.id || idx} className="border-b border-slate-300">
-                  <td className="py-1 px-1.5 border border-slate-300 font-mono">{idx + 1}</td>
-                  <td className="py-1 px-1.5 border border-slate-300 font-semibold">{row.item.customerName || "—"}</td>
-                  <td className="py-1 px-1.5 border border-slate-300 font-mono">
-                    {row.item.piNumber || row.item.orderNo || "—"}
-                    {row.item.batchNo ? ` / ${formatBatchNumber(row.item.batchNo)}` : ""}
+                <tr key={row.id || idx} className="border-b border-gray-300">
+                  <td className="border border-black py-1.5 px-1 text-center font-mono font-bold">{idx + 1}</td>
+                  <td className="border border-black py-1.5 px-2 font-bold truncate max-w-xs">
+                    {row.item.customerName || "—"}
                   </td>
-                  <td className="py-1 px-1.5 border border-slate-300 font-mono font-bold">
+                  <td className="border border-black py-1.5 px-1.5 text-center font-mono font-bold">
+                    {row.item.piNumber || row.item.orderNo || "—"}
+                  </td>
+                  <td className="border border-black py-1.5 px-1.5 text-center font-mono font-bold">
+                    {row.item.batchNo ? formatBatchNumber(row.item.batchNo) : "—"}
+                  </td>
+                  <td className="border border-black py-1.5 px-1.5 text-center font-mono font-bold">
+                    {row.item.obNo || "—"}
+                  </td>
+                  <td className="border border-black py-1.5 px-1.5 text-center font-mono font-bold">
+                    {row.item.sfoNo || "—"}
+                  </td>
+                  <td className="border border-black py-1.5 px-1.5 text-center font-mono font-bold">
                     {row.item.posNo || row.item.srNo || "—"}
                   </td>
-                  <td className="py-1 px-1.5 border border-slate-300 font-mono">
-                    {row.displayBarcode || row.item.barcode || row.item.serialNumber}
-                  </td>
-                  <td className="py-1 px-1.5 border border-slate-300 font-mono">
-                    {row.item.width} × {row.item.height}
-                  </td>
-                  <td className="py-1 px-1.5 border border-slate-300">{row.item.glassType || "—"}</td>
-                  <td className="py-1 px-1.5 border border-slate-300">{row.glassCategory || "Monolithic"}</td>
-                  <td className="py-1 px-1.5 border border-slate-300 font-mono text-right">
-                    {(row.effectiveSqm || 0).toFixed(2)}
+                  <td className="border border-black py-1.5 px-1.5 text-right font-mono">{row.item.width}</td>
+                  <td className="border border-black py-1.5 px-1.5 text-right font-mono">{row.item.height}</td>
+                  <td className="border border-black py-1.5 px-1.5 text-center font-mono font-black">
+                    {row.item.qty || 1}
                   </td>
                 </tr>
               ))}
             </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-black font-black text-xs bg-gray-50">
+                <td colSpan={9} className="border border-black py-2 px-3 text-right uppercase">
+                  TOTAL QTY:
+                </td>
+                <td className="border border-black py-2 px-1.5 text-center font-mono font-black text-sm">
+                  {printFinishedData.rows.reduce((acc, r) => acc + (r.item.qty || 1), 0)}
+                </td>
+              </tr>
+            </tfoot>
           </table>
+
+          <div className="mt-8 pt-4 border-t border-black flex items-end justify-between">
+            <div className="text-xs text-gray-800 font-bold font-mono">
+              Total Area: {printFinishedData.rows.reduce((acc, r) => acc + (r.effectiveSqm || 0), 0).toFixed(2)} m²
+            </div>
+            <div className="text-right flex items-end justify-end">
+              <span className="text-xs font-bold mr-2">Operator SIGN:</span>
+              <span className="inline-block border-b-2 border-black w-56 pb-1"></span>
+            </div>
+          </div>
         </div>
       )}
     </div>

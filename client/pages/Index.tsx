@@ -443,9 +443,10 @@ export default function Index() {
     isFetchingRef.current = true;
     if (!silent) setLoading(true);
     try {
-      const dashUrl = activeTabRef.current === "dispatched-history"
-        ? "/api/production/dashboard"
-        : "/api/production/dashboard?excludeDispatched=1";
+      const dashUrl =
+        activeTabRef.current === "dispatched-history" || activeTabRef.current === "finished"
+          ? "/api/production/dashboard"
+          : "/api/production/dashboard?excludeDispatched=1";
       const requests: Promise<Response>[] = [
         fetch(dashUrl),
         fetch("/api/pi"),
@@ -695,7 +696,7 @@ export default function Index() {
   }, []);
 
   useEffect(() => {
-    if (activeTab === "dispatched-history") {
+    if (activeTab === "dispatched-history" || activeTab === "finished") {
       fetchData(true, { skipNotifications: true });
     }
   }, [activeTab]);

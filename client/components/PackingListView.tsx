@@ -1509,26 +1509,13 @@ const handleDirectScan = useCallback(
           return;
         }
 
-        // Already on the selected target rack: re-scanning sends the unit to Packing History & Finished Glass
-        const rowIds = matchedRackedRow.allItemIds || ([matchedRackedRow.primaryItem.id, matchedRackedRow.partnerItem?.id].filter(Boolean) as string[]);
-        const now = Date.now();
-        const justAssigned = rowIds.some((id) => {
-          const ts = recentRackAssignedAtRef.current.get(id);
-          return ts !== undefined && now - ts < 1500;
-        });
-        if (justAssigned) {
-          scannerAudio.playSuccess();
-          toast.info(
-            `POS ${matchedRackedRow.posNo} just packed onto ${selectedRack}. Scan again to send to History & Finished Glass.`,
-            { duration: 2000 }
-          );
-          return;
-        }
-
-        await handleSendUnitsToFinished(
-          [matchedRackedRow],
-          `✅ Scanned POS ${matchedRackedRow.posNo} from ${selectedRack} → Sent to Packing History & Finished Glass.`
+        // Already on the selected target rack: keep it on the rack; operators send to Finished manually.
+        scannerAudio.playSuccess();
+        toast.info(
+          `POS ${matchedRackedRow.posNo} is already on ${selectedRack}. Send it to Finished Glass manually when ready.`,
+          { id: "already-on-rack-info", duration: 2500 }
         );
+        setViewTab("on_rack");
         return;
       }
 
