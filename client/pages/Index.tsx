@@ -610,7 +610,7 @@ export default function Index() {
           const notif: SystemNotification = JSON.parse(e.data);
           if (notif && notif.id) {
             if (notif.category === "STAGE_ADVANCE") {
-              toast.success(notif.message || notif.title, { id: "stage-advance" });
+              // Operator who scans already gets a local toast; other roles/stages refresh silently via SSE.
               return;
             }
             setNotifications((prev) => {
