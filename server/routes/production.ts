@@ -1438,21 +1438,6 @@ export function isLaminationStickerPairMatch(paneA: any, paneB: any): boolean {
   const obB = String(paneB.obNo || "").trim().toLowerCase();
   if (obA && obB && obA !== obB) return false;
 
-  // 5. Line QTY / Order Qty must match (when present on both)
-  const qtyA = paneA.lineQty || paneA.totalQty;
-  const qtyB = paneB.lineQty || paneB.totalQty;
-  if (qtyA && qtyB && qtyA !== qtyB) return false;
-
-  // 6. Client Name must match (when present on both)
-  const custA = String(paneA.customerName || "").trim().toLowerCase();
-  const custB = String(paneB.customerName || "").trim().toLowerCase();
-  if (custA && custB && custA !== custB) return false;
-
-  // 7. Project Name must match (when present on both)
-  const projA = String(paneA.projectName || "").trim().toLowerCase();
-  const projB = String(paneB.projectName || "").trim().toLowerCase();
-  if (projA && projB && projA !== projB) return false;
-
   return true;
 }
 

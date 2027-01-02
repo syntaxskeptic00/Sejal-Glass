@@ -1845,14 +1845,28 @@ describe("Dispatch Stage & Dispatched History Storage", () => {
       projectName: "HAVEN_BY_A",
     };
 
-    // Same customer & project => PASS
+    // Same Order No, OB #, POS #, exact Width x Height, and DGU category => PASS even if customer/project names differ
     expect(isStickerPairMatch(ashbiliaColourPane, ashbiliaClearPane)).toBe(true);
+    expect(isStickerPairMatch(ashbiliaColourPane, merakiClearPane)).toBe(true);
+    expect(isStickerPairMatch(ashbiliaColourPane, merakiDifferentProjectPane)).toBe(true);
 
-    // Cross customer => FAIL
-    expect(isStickerPairMatch(ashbiliaColourPane, merakiClearPane)).toBe(false);
+    // Different OB # => FAIL
+    expect(isStickerPairMatch(ashbiliaColourPane, { ...ashbiliaClearPane, obNo: "9999" })).toBe(false);
 
-    // Cross project => FAIL
-    expect(isStickerPairMatch(ashbiliaColourPane, merakiDifferentProjectPane)).toBe(false);
+    // Different dimensions without ±1 stepped DGU barcodes => FAIL
+    expect(isStickerPairMatch(ashbiliaColourPane, { ...ashbiliaClearPane, width: 1791 })).toBe(false);
+
+    // Stepped DGU with different dimensions AND sequential ±1 barcodes => PASS (Mercury 7717 / Emiral 07658)
+    expect(
+      isStickerPairMatch(
+        { ...ashbiliaColourPane, width: 1223, height: 463, barcode: "1012627032510148" },
+        { ...ashbiliaClearPane, width: 1191, height: 463, barcode: "1012627032510147" }
+      )
+    ).toBe(true);
+
+    // CAVS coated glass detection (Mercury 6784)
+    const { isGlassTypeColour } = await import("../../shared/api");
+    expect(isGlassTypeColour("8MM CAVS S-140 ON CLEAR")).toBe(true);
   });
 });
 

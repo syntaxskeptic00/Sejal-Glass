@@ -670,7 +670,7 @@ export function findMatchingItemsByCode<T>(items: T[], rawCode: string): T[] {
 // Glass Finish & Coated / Colour Detection
 // ==========================================
 
-export const COLOURED_COATED_GLASS_REGEX = /emicool|sunguard|stopray|\biplus\b|syp|ykn|ybr|ybe|cardinal|low[- ]?e\b|lowe\b|c340|c-340|cg366|c272|c180|i89|guardian|\bsn\b|\bsn\s*\d+|skn|xtreme|sunergy|cool[- ]lite|solar|reflective|antelio|planibel|optitherm|planitherm|climaguard|climagard|suncool|eclipse|tint|coated|coat\b|frosted|ceramic|frit|colour|color|grey|gray|bronze|bronz|blue|green/i;
+export const COLOURED_COATED_GLASS_REGEX = /emicool|sunguard|stopray|\biplus\b|cavs|syp|ykn|ybr|ybe|cardinal|low[- ]?e\b|lowe\b|c340|c-340|cg366|c272|c180|i89|guardian|\bsn\b|\bsn\s*\d+|skn|xtreme|sunergy|cool[- ]lite|solar|reflective|antelio|planibel|optitherm|planitherm|climaguard|climagard|suncool|eclipse|tint|coated|coat\b|frosted|ceramic|frit|colour|color|grey|gray|bronze|bronz|blue|green/i;
 
 export function isGlassTypeColour(glassType?: string, glassColor?: string, category?: string): boolean {
   const combined = `${glassType || ""} ${glassColor || ""} ${category || ""}`.toLowerCase();
@@ -823,11 +823,6 @@ export function isDlguStickerPairMatch(paneA: any, paneB: any): boolean {
   const clrOb = String(paneB.obNo || "").trim().toLowerCase();
   if (colOb && clrOb && colOb !== clrOb) return false;
 
-  // 5. Line QTY / Order Qty must match (when present on both)
-  const colQty = paneA.lineQty || paneA.totalQty;
-  const clrQty = paneB.lineQty || paneB.totalQty;
-  if (colQty && clrQty && colQty !== clrQty) return false;
-
   return true;
 }
 
@@ -865,38 +860,27 @@ export function isStickerPairMatch(col: any, clr: any): boolean {
   const clrPos = String(clr.posNo || "").trim();
   if (colPos && clrPos && colPos !== clrPos) return false;
 
-  // 3. Exact Dimensions (Width & Height in mm) must match
+  // 3. Exact Dimensions (Width & Height in mm) must match, EXCEPT for stepped DGU units
+  // whose matching Colour/Clear panes share sequential ±1 DGU barcodes (e.g. ...0147 & ...0148).
   const colW = Number(col.width);
   const clrW = Number(clr.width);
   const colH = Number(col.height);
   const clrH = Number(clr.height);
-  if (isNaN(colW) || isNaN(clrW) || colW !== clrW) return false;
-  if (isNaN(colH) || isNaN(clrH) || colH !== clrH) return false;
+  if (isNaN(colW) || isNaN(clrW) || isNaN(colH) || isNaN(clrH)) return false;
+  if (colW !== clrW || colH !== clrH) {
+    const bcCol = String(col.barcode || "").trim();
+    const bcClr = String(clr.barcode || "").trim();
+    const isSequentialDguBarcode =
+      /^\d{10,}$/.test(bcCol) &&
+      /^\d{10,}$/.test(bcClr) &&
+      (BigInt(bcCol) - BigInt(bcClr) === 1n || BigInt(bcClr) - BigInt(bcCol) === 1n);
+    if (!isSequentialDguBarcode) return false;
+  }
 
   // 4. OB # must match (when present on both)
   const colOb = String(col.obNo || "").trim().toLowerCase();
   const clrOb = String(clr.obNo || "").trim().toLowerCase();
   if (colOb && clrOb && colOb !== clrOb) return false;
-
-  // 5. Line QTY / Order Qty must match (when present on both)
-  const colQty = col.lineQty || col.totalQty;
-  const clrQty = clr.lineQty || clr.totalQty;
-  if (colQty && clrQty && colQty !== clrQty) return false;
-
-  // 6. Glass Code must match (when present on both)
-  const colCode = String(col.glassCode || col.itemCode || "").trim().toLowerCase();
-  const clrCode = String(clr.glassCode || clr.itemCode || "").trim().toLowerCase();
-  if (colCode && clrCode && colCode !== clrCode) return false;
-
-  // 7. Client Name must match (when present on both)
-  const colCust = String(col.customerName || "").trim().toLowerCase();
-  const clrCust = String(clr.customerName || "").trim().toLowerCase();
-  if (colCust && clrCust && colCust !== clrCust) return false;
-
-  // 8. Project Name must match (when present on both)
-  const colProj = String(col.projectName || "").trim().toLowerCase();
-  const clrProj = String(clr.projectName || "").trim().toLowerCase();
-  if (colProj && clrProj && colProj !== clrProj) return false;
 
   return true;
 }
@@ -966,18 +950,13 @@ export function isLaminationStickerPairMatch(paneA: any, paneB: any): boolean {
   const wB = Number(paneB.width);
   const hA = Number(paneA.height);
   const hB = Number(paneB.height);
-  if (isNaN(wA) || isNaN(wB) || Math.abs(wA - wB) > 1) return false;
-  if (isNaN(hA) || isNaN(hB) || Math.abs(hA - hB) > 1) return false;
+  if (isNaN(wA) || isNaN(wB) || wA !== wB) return false;
+  if (isNaN(hA) || isNaN(hB) || hA !== hB) return false;
 
   // 4. OB # must match (when present on both)
   const obA = String(paneA.obNo || "").trim().toLowerCase();
   const obB = String(paneB.obNo || "").trim().toLowerCase();
   if (obA && obB && obA !== obB) return false;
-
-  // 5. Line QTY / Order Qty must match (when present on both)
-  const qtyA = paneA.lineQty || paneA.totalQty;
-  const qtyB = paneB.lineQty || paneB.totalQty;
-  if (qtyA && qtyB && qtyA !== qtyB) return false;
 
   return true;
 }
